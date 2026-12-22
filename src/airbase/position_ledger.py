@@ -186,7 +186,6 @@ class PositionView:
 
 
 @dataclass(frozen=True)
-@dataclass(frozen=True)
 class ExposureSummary:
     account_id: str
     environment: str
@@ -196,6 +195,7 @@ class ExposureSummary:
     position_count: int
 
 
+@dataclass(frozen=True)
 class ReconciliationResult:
     run_id: str
     status: str
