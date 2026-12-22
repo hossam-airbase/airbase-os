@@ -30,6 +30,9 @@ class BrokerAccountTruth:
     equity: Decimal
     available_funds: Decimal
     margin_used: Decimal
+    orders_complete: bool = False
+    fills_complete: bool = False
+    positions_complete: bool = False
 
 
 class BrokerTruthAdapter(Protocol):
@@ -54,11 +57,15 @@ class BrokerTruthReconciler:
 
     def __init__(self, broker: BrokerTruthAdapter, ledger: PositionLedgerRepository,
                  settlement: FillBackedReservationSettlement,
-                 exposure_reconciler: AccountExposureReconciler):
+                 exposure_reconciler: AccountExposureReconciler,
+                 max_snapshot_age_seconds: float = 30.0):
+        if max_snapshot_age_seconds <= 0:
+            raise ValueError("Snapshot freshness limit must be positive.")
         self.broker = broker
         self.ledger = ledger
         self.settlement = settlement
         self.exposure_reconciler = exposure_reconciler
+        self.max_snapshot_age_seconds = max_snapshot_age_seconds
 
     def reconcile_account(self, account_id: str, environment: str) -> BrokerTruthReport:
         truth = self.broker.fetch_account_truth(account_id, environment)
@@ -66,8 +73,13 @@ class BrokerTruthReconciler:
             raise ValueError("Broker snapshot account/environment scope mismatch.")
         if truth.captured_at.tzinfo is None:
             raise ValueError("Broker snapshot timestamp must be timezone-aware.")
-        if truth.captured_at > datetime.now(timezone.utc):
+        age = (datetime.now(timezone.utc) - truth.captured_at.astimezone(timezone.utc)).total_seconds()
+        if age < 0:
             raise ValueError("Broker snapshot timestamp is in the future.")
+        if age > self.max_snapshot_age_seconds:
+            raise ValueError("Broker snapshot is stale; reservations remain held.")
+        if not (truth.orders_complete and truth.fills_complete and truth.positions_complete):
+            raise ValueError("Broker truth snapshot is incomplete; settlement is forbidden.")
 
         inserted = 0
         fill_order_ids: set[str] = set()
@@ -110,7 +122,7 @@ class BrokerTruthReconciler:
         for order in truth.orders:
             if order.get("account_id") != account_id or order.get("environment") != environment:
                 raise ValueError("Broker order scope mismatch.")
-            if order.get("status") not in self.TERMINAL_STATES:
+            if str(order.get("status", "")).upper() not in self.TERMINAL_STATES:
                 continue
             order_id = order.get("client_order_id")
             if not order_id:
