@@ -1,6 +1,6 @@
 # API authentication and operator-grant administration
 
-**Status:** framework-neutral ASGI middleware and audited grant controller implemented. Production route wiring, database-role provisioning, first-owner bootstrap and Firebase project acceptance remain deployment gates.
+**Status:** framework-neutral ASGI middleware and audited grant controller implemented. Production route wiring, database-role provisioning, first-owner bootstrap execution, real Firebase sign-in acceptance, and persistent browser-session design remain deployment gates. The development Firebase project and Web App are provisioned.
 
 ## Request authentication flow
 
@@ -17,7 +17,7 @@ HTTP request
   -> deterministic risk engine remains independent
 ```
 
-The middleware is framework-neutral ASGI and adds no mandatory web-framework dependency. The host API must mount it around protected routes and provide a route-policy resolver. That resolver must derive the target account and environment from a validated route/resource lookup. It must never accept account ownership or environment as authoritative merely because the client supplied JSON fields.
+The middleware is framework-neutral ASGI and adds no mandatory web-framework dependency. The host API must mount it around protected routes and provide a route-policy resolver. The current Next.js frontend obtains Firebase ID tokens in memory and sends them as Bearer tokens; it does not persist them in browser storage. That resolver must derive the target account and environment from a validated route/resource lookup. It must never accept account ownership or environment as authoritative merely because the client supplied JSON fields.
 
 ## Middleware behavior
 
