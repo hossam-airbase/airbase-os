@@ -4,8 +4,7 @@ import unittest
 
 from airbase.api_app import AirbaseApiApplication, create_airbase_api_app
 from airbase.api_auth import ApiAuthorizationScope
-from airbase.safety_audit import AuthenticatedOperator
-from airbase.safety_audit import SafetyAuthorizationError
+from airbase.safety_audit import AuthenticatedOperator, SafetyAuthorizationError
 
 
 class FakeVerifier:
@@ -146,7 +145,7 @@ class AirbaseApiApplicationTests(unittest.TestCase):
         async def account_app(scope, receive, send):
             observed.update(scope["state"])
             await send({"type": "http.response.start", "status": 200, "headers": []})
-            await send({"type": "http.response.body", "body": b"ok"})
+            await send({"type": "http.response.body", "body": b"{\\"ok\\":true}"})
 
         authorizer = FakeAuthorizer()
         app = AirbaseApiApplication(
