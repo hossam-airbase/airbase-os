@@ -19,7 +19,8 @@ class PostgreSQLPersistenceTests(unittest.TestCase):
         with psycopg.connect(conninfo, autocommit=True) as connection:
             connection.execute((migration_dir / "0001_tdp001_phase2_postgresql.sql").read_text(), prepare=False)
             connection.execute((migration_dir / "0002_tdp001_durable_simulator.sql").read_text(), prepare=False)
-            connection.execute("TRUNCATE outbox_events, simulated_broker_orders, orders CASCADE")
+            connection.execute((migration_dir / "0004_tdp004_durable_risk.sql").read_text(), prepare=False)
+            connection.execute("TRUNCATE risk_exposure_reservations, risk_kill_switches, risk_account_locks, outbox_events, simulated_broker_orders, orders CASCADE")
 
     def setUp(self):
         from airbase.broker import SimulatedBroker
@@ -85,6 +86,26 @@ class PostgreSQLPersistenceTests(unittest.TestCase):
         ids = [row["event_id"] for claim in claims for row in claim]
         self.assertEqual(len(ids), 12)
         self.assertEqual(len(set(ids)), 12)
+
+    def test_durable_kill_switch_and_concurrent_reservation_limit(self):
+        from airbase.safety import DurableRiskStore, ReservationLimitExceeded
+        store = DurableRiskStore(self.repository.engine)
+        account = f"PG-RISK-{uuid4()}"
+        store.set_kill_switch(account, "DEMO", True, "test stop", "ci-operator")
+        self.assertTrue(DurableRiskStore(self.repository.engine).kill_switch_active(account, "DEMO"))
+
+        def reserve(_):
+            try:
+                return store.reserve_exposure(
+                    account, "DEMO", "EURUSD", str(uuid4()),
+                    Decimal("60"), Decimal("100"), ttl_seconds=120
+                )
+            except ReservationLimitExceeded:
+                return None
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            results = list(pool.map(reserve, range(8)))
+        self.assertEqual(sum(result is not None for result in results), 1)
 
     def test_restart_replay_and_reconciliation(self):
         account = f"PG-SIM-{uuid4()}"
