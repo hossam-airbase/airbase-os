@@ -186,6 +186,16 @@ class PositionView:
 
 
 @dataclass(frozen=True)
+@dataclass(frozen=True)
+class ExposureSummary:
+    account_id: str
+    environment: str
+    gross_notional: Decimal
+    net_notional: Decimal
+    unrealized_pnl: Decimal
+    position_count: int
+
+
 class ReconciliationResult:
     run_id: str
     status: str
@@ -353,6 +363,27 @@ class PositionLedgerRepository:
                 positions.c.net_quantity != 0,
             ))).mappings().all()
         return [dict(row) for row in rows]
+
+
+    def calculate_account_exposure(self, account_id: str, environment: str,
+                                   mark_prices: dict[str, Decimal]) -> ExposureSummary:
+        """Aggregate signed net and absolute gross notional using caller-supplied marks."""
+        rows = self.list_positions(account_id, environment)
+        gross = net = unrealized = Decimal("0")
+        for row in rows:
+            instrument = row["instrument"]
+            if instrument not in mark_prices:
+                raise ValueError(f"Missing mark price for open position: {instrument}")
+            quantity = _decimal(row["net_quantity"])
+            mark = _decimal(mark_prices[instrument])
+            average = _decimal(row["average_entry_price"])
+            signed_notional = quantity * mark
+            gross += abs(signed_notional)
+            net += signed_notional
+            unrealized += quantity * (mark - average)
+        return ExposureSummary(
+            account_id, environment, gross, net, unrealized, len(rows)
+        )
 
     def record_account_snapshot(self, account_id: str, environment: str,
                                 currency: str, balance: Decimal, equity: Decimal,
