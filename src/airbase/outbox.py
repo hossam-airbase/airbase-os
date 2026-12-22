@@ -25,7 +25,8 @@ class OutboxWorker:
 
     def __init__(self, repository, broker, *, lease_seconds: int = 30,
                  max_backoff_seconds: int = 300, max_attempts: int = 10,
-                 before_ack: Callable[[dict], None] | None = None, safety_store=None) -> None:
+                 before_ack: Callable[[dict], None] | None = None, safety_store=None,
+                 protective_exit_validator: Callable[[dict], None] | None = None) -> None:
         self.repository = repository
         self.broker = broker
         self.lease_seconds = lease_seconds
@@ -35,35 +36,46 @@ class OutboxWorker:
             raise ValueError("Lease, backoff and retry limits must be positive.")
         self.before_ack = before_ack
         self.safety_store = safety_store
+        self.protective_exit_validator = protective_exit_validator
 
     def run_once(self, limit: int = 20) -> DispatchReport:
         events = self.repository.claim_outbox(limit, self.lease_seconds)
         acknowledged = retried = stale = dead_lettered = blocked = 0
         for event in events:
             try:
-                if event["event_type"] != "OrderSubmissionRequested":
-                    raise ValueError(f"Unsupported outbox event: {event['event_type']}")
                 payload = event["payload"]
-                if self.safety_store is not None:
-                    dispatch_decision = self.safety_store.authorize_dispatch(payload)
-                    if dispatch_decision != "AUTHORIZED":
-                        reason = ("DURABLE_KILL_SWITCH_ACTIVE" if dispatch_decision == "BLOCKED"
-                                  else "EXPOSURE_RESERVATION_EXPIRED_OR_INACTIVE"
-                                  if dispatch_decision == "BLOCKED_RESERVATION"
-                                  else "PRIOR_DISPATCH_AUTHORIZATION_UNCERTAIN")
-                        order_status = ("SUBMISSION_BLOCKED"
-                                        if dispatch_decision in ("BLOCKED", "BLOCKED_RESERVATION")
-                                        else OrderStatus.SUBMISSION_UNKNOWN.value)
-                        self.repository.block_entry_before_dispatch(
-                            event["event_id"], event["lock_token"], event["aggregate_id"],
-                            reason, status=order_status)
-                        if dispatch_decision in ("BLOCKED", "BLOCKED_RESERVATION"):
-                            self.safety_store.release_reservation_for_order(
-                                payload["account_id"], payload["environment"],
-                                payload["idempotency_key"])
-                        blocked += 1
-                        continue
-                ack = self.broker.submit_event(payload)
+                event_type = event["event_type"]
+                if event_type == "OrderSubmissionRequested":
+                    if self.safety_store is not None:
+                        dispatch_decision = self.safety_store.authorize_dispatch(payload)
+                        if dispatch_decision != "AUTHORIZED":
+                            reason = ("DURABLE_KILL_SWITCH_ACTIVE" if dispatch_decision == "BLOCKED"
+                                      else "EXPOSURE_RESERVATION_EXPIRED_OR_INACTIVE"
+                                      if dispatch_decision == "BLOCKED_RESERVATION"
+                                      else "PRIOR_DISPATCH_AUTHORIZATION_UNCERTAIN")
+                            order_status = ("SUBMISSION_BLOCKED"
+                                            if dispatch_decision in ("BLOCKED", "BLOCKED_RESERVATION")
+                                            else OrderStatus.SUBMISSION_UNKNOWN.value)
+                            self.repository.block_entry_before_dispatch(
+                                event["event_id"], event["lock_token"], event["aggregate_id"],
+                                reason, status=order_status)
+                            if dispatch_decision in ("BLOCKED", "BLOCKED_RESERVATION"):
+                                self.safety_store.release_reservation_for_order(
+                                    payload["account_id"], payload["environment"],
+                                    payload["idempotency_key"])
+                            blocked += 1
+                            continue
+                    ack = self.broker.submit_event(payload)
+                elif event_type == "ProtectiveExitRequested":
+                    if self.protective_exit_validator is None:
+                        raise PermissionError("PROTECTIVE_EXIT_VALIDATOR_NOT_CONFIGURED")
+                    if not hasattr(self.broker, "submit_reduce_only_exit"):
+                        raise RuntimeError("BROKER_REDUCE_ONLY_EXIT_NOT_SUPPORTED")
+                    # Deliberately bypasses the entry kill switch: exits reduce risk.
+                    self.protective_exit_validator(payload)
+                    ack = self.broker.submit_reduce_only_exit(payload)
+                else:
+                    raise ValueError(f"Unsupported outbox event: {event_type}")
                 if self.before_ack:
                     self.before_ack(event)  # test crash after broker commit, before ack
                 if self.repository.complete_outbox(
