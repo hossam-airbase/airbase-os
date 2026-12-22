@@ -7,7 +7,7 @@ ALTER TABLE risk_exposure_reservations
 ALTER TABLE risk_exposure_reservations
  ADD CONSTRAINT risk_exposure_reservations_status_check
  CHECK(status IN ('ACTIVE','SUBMITTING','PARTIALLY_FILLED',
-                  'SETTLED_PENDING_RECONCILIATION','RELEASED','CONSUMED','EXPIRED'));
+                  'SETTLED_PENDING_RECONCILIATION','SETTLEMENT_EXCEPTION','RELEASED','CONSUMED','EXPIRED'));
 CREATE INDEX IF NOT EXISTS ix_risk_reservation_order
  ON risk_exposure_reservations(account_id,environment,order_id);
 CREATE TABLE IF NOT EXISTS risk_reservation_settlements (
