@@ -58,7 +58,7 @@ class ReservationSettlementTests(unittest.TestCase):
                 reservations.c.reservation_id == self.reservation_id)).mappings().one()
         self.assertEqual(row["status"], "SETTLEMENT_EXCEPTION")
         self.assertFalse(self.settlement.mark_order_terminal(self.order_id))
-        self.assertFalse(self.settlement.confirm_position_reconciled(self.order_id))
+        self.assertFalse(self.settlement.confirm_position_reconciled(self.order_id, str(uuid4())))
 
     def test_fill_settlement_is_idempotent_and_held_until_position_reconciliation(self):
         self.assertTrue(self.settlement.record_fill(
