@@ -3,6 +3,8 @@ import json
 import unittest
 
 from airbase.api_app import AirbaseApiApplication, create_airbase_api_app
+from airbase.api_auth import ApiAuthorizationScope
+from airbase.safety_audit import AuthenticatedOperator
 from airbase.safety_audit import SafetyAuthorizationError
 
 
@@ -132,6 +134,60 @@ class AirbaseApiApplicationTests(unittest.TestCase):
     def test_factory_requires_identity_verifier(self):
         with self.assertRaises(ValueError):
             create_airbase_api_app(identity_verifier=None)
+
+
+    def test_protected_account_route_uses_scoped_authorizer(self):
+        class FakeAuthorizer:
+            def authorize(self, credential, permission, account_id, environment):
+                self.observed = (credential, permission, account_id, environment)
+                return AuthenticatedOperator("uid-1", "issuer-1", "session-1")
+
+        observed = {}
+        async def account_app(scope, receive, send):
+            observed.update(scope["state"])
+            await send({"type": "http.response.start", "status": 200, "headers": []})
+            await send({"type": "http.response.body", "body": b"ok"})
+
+        authorizer = FakeAuthorizer()
+        app = AirbaseApiApplication(
+            identity_verifier=self.verifier,
+            account_app=account_app,
+            authorizer=authorizer,
+            route_policy_resolver=lambda scope: ApiAuthorizationScope(
+                "identity.account.read", "account-1", "DEMO"
+            ),
+        )
+        status, body, _ = call_asgi(
+            app,
+            "/api/v1/accounts/account-1/DEMO/identity",
+            headers=[(b"authorization", b"Bearer scoped-token")],
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(authorizer.observed, (
+            "scoped-token", "identity.account.read", "account-1", "DEMO"
+        ))
+        self.assertEqual(observed["airbase_account_id"], "account-1")
+        self.assertEqual(observed["airbase_environment"], "DEMO")
+
+    def test_lifespan_startup_and_shutdown_are_supported(self):
+        async def exercise():
+            app = self.app
+            incoming = iter([
+                {"type": "lifespan.startup"},
+                {"type": "lifespan.shutdown"},
+            ])
+            sent = []
+            async def receive():
+                return next(incoming)
+            async def send(message):
+                sent.append(message)
+            await app({"type": "lifespan"}, receive, send)
+            return sent
+        sent = asyncio.run(exercise())
+        self.assertEqual(sent, [
+            {"type": "lifespan.startup.complete"},
+            {"type": "lifespan.shutdown.complete"},
+        ])
 
 
 if __name__ == "__main__":
