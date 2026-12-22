@@ -15,7 +15,7 @@ from airbase.risk import RiskGate, RiskPolicy
 def main() -> None:
     lifecycle = LifecycleManager()
     print("Lifecycle:", lifecycle.start().value)
-    repository = OrderRepository("./airbase-dev.db")
+    repository = OrderRepository("sqlite+pysqlite:///./airbase-dev.db")
     broker = SimulatedBroker(repository)
     risk = RiskGate(RiskPolicy(max_order_quantity=Decimal("1")))
     oms = OrderManagementSystem(repository, risk, lambda: lifecycle.state)
