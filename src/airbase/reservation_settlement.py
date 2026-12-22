@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from sqlalchemy import (
     Column, DateTime, MetaData, Numeric, String, Table, UniqueConstraint,
-    insert, select, update, Uuid,
+    insert, select, update, Uuid, func,
 )
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -70,10 +70,17 @@ class FillBackedReservationSettlement:
                 inserted = conn.execute(insert(settlements).values(**values))
             if inserted.rowcount != 1:
                 return False
+            cumulative = conn.execute(select(func.coalesce(
+                func.sum(settlements.c.fill_notional), 0
+            )).where(settlements.c.order_id == order_id)).scalar_one()
+            if Decimal(str(cumulative)) > Decimal(str(hold["notional"])):
+                next_status = "SETTLEMENT_EXCEPTION"
+            else:
+                next_status = ("SETTLED_PENDING_RECONCILIATION" if order_terminal
+                               else "PARTIALLY_FILLED")
             conn.execute(update(reservations).where(
                 reservations.c.reservation_id == hold["reservation_id"],
-            ).values(status=("SETTLED_PENDING_RECONCILIATION" if order_terminal
-                             else "PARTIALLY_FILLED")))
+            ).values(status=next_status))
         return True
 
     def mark_order_terminal(self, order_id) -> bool:
