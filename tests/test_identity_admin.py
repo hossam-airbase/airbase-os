@@ -39,6 +39,14 @@ class IdentityGrantAdministrationTests(unittest.TestCase):
                 BEFORE DELETE ON risk_safety_audit_events
                 BEGIN SELECT RAISE(ABORT, 'append only'); END
             """)
+        with self.engine.begin() as conn:
+            for permission in ("identity.grant.create", "identity.grant.revoke"):
+                conn.execute(operator_grants.insert().values(
+                    grant_id=f"admin-{permission}", issuer="issuer-1",
+                    subject="admin-1", permission=permission, account_id="demo-1",
+                    environment="DEMO", active=True,
+                    created_at=datetime.now(timezone.utc), revoked_at=None,
+                ))
         self.authorizer = FakeAuthorizer()
         self.controller = AuditedOperatorGrantController(self.engine, self.authorizer)
 
@@ -89,7 +97,7 @@ class IdentityGrantAdministrationTests(unittest.TestCase):
             account_id="demo-1", environment="DEMO", credential="admin",
             reason="initial grant",
         )
-        with self.assertRaisesRegex(ValueError, "NOT_FOUND_IN_SCOPE"):
+        with self.assertRaises(SafetyAuthorizationError):
             self.controller.revoke_grant(
                 grant_id=grant_id, account_id="live-1", environment="LIVE",
                 credential="admin", reason="cross-scope attempt",
