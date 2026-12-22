@@ -114,7 +114,9 @@ class DurableRiskStore:
                 dispatch_fences.c.environment==environment,
                 dispatch_fences.c.idempotency_key==key)).mappings().first()
             if prior:
-                return prior["decision"]=="AUTHORIZED"
+                # A previous authorization may have reached the broker before a crash.
+                # Never blindly resubmit; hand the order to broker reconciliation.
+                return "UNCERTAIN"
             active=conn.execute(select(kill_switches.c.active).where(
                 kill_switches.c.account_id==account_id,
                 kill_switches.c.environment==environment)).scalar_one_or_none()=="true"
@@ -122,7 +124,7 @@ class DurableRiskStore:
                 account_id=account_id,environment=environment,idempotency_key=key,
                 decision="BLOCKED" if active else "AUTHORIZED",decided_at=now,
                 reason="DURABLE_KILL_SWITCH_ACTIVE" if active else "PRE_DISPATCH_CHECK_PASSED"))
-            return not active
+            return "BLOCKED" if active else "AUTHORIZED"
 
     def release_reservation_for_order(self, account_id, environment, idempotency_key):
         with self.engine.begin() as conn:
