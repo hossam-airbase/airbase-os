@@ -215,6 +215,18 @@ class FirstAdminBootstrap:
         self.token_verifier = token_verifier
         self.one_time_secret = one_time_secret
         identity_bootstrap_metadata.create_all(engine)
+        if engine.dialect.name == "sqlite":
+            with engine.begin() as conn:
+                conn.exec_driver_sql("""
+                    CREATE TRIGGER IF NOT EXISTS trg_identity_bootstrap_no_update
+                    BEFORE UPDATE ON identity_bootstrap_state
+                    BEGIN SELECT RAISE(ABORT, 'identity bootstrap state is immutable'); END
+                """)
+                conn.exec_driver_sql("""
+                    CREATE TRIGGER IF NOT EXISTS trg_identity_bootstrap_no_delete
+                    BEFORE DELETE ON identity_bootstrap_state
+                    BEGIN SELECT RAISE(ABORT, 'identity bootstrap state is immutable'); END
+                """)
 
     def bootstrap_first_admin(
         self, *, firebase_id_token: str, supplied_secret: str,
