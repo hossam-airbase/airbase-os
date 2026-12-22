@@ -153,7 +153,9 @@ class OrderRepository:
         }
         payload["client_order_id"] = payload["order_id"]
         # Include reduce-only semantics and the source position version in the hash.
-        digest = hashlib.sha256(json.dumps(payload, sort_keys=True,
+        digest_payload = {k: v for k, v in payload.items()
+                          if k not in ("order_id", "client_order_id")}
+        digest = hashlib.sha256(json.dumps(digest_payload, sort_keys=True,
             separators=(",", ":")).encode()).hexdigest()
         now = datetime.now(timezone.utc)
         row = {
