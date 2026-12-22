@@ -51,7 +51,8 @@ class OutboxWorker:
                                   else "EXPOSURE_RESERVATION_EXPIRED_OR_INACTIVE"
                                   if dispatch_decision == "BLOCKED_RESERVATION"
                                   else "PRIOR_DISPATCH_AUTHORIZATION_UNCERTAIN")
-                        order_status = ("SUBMISSION_BLOCKED" if dispatch_decision == "BLOCKED"
+                        order_status = ("SUBMISSION_BLOCKED"
+                                        if dispatch_decision in ("BLOCKED", "BLOCKED_RESERVATION")
                                         else OrderStatus.SUBMISSION_UNKNOWN.value)
                         self.repository.block_entry_before_dispatch(
                             event["event_id"], event["lock_token"], event["aggregate_id"],
