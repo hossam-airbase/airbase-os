@@ -38,6 +38,10 @@ Initial implementation on `work/tdp-003-position-ledger`, stacked on the validat
 
 At-least-once broker event delivery is expected. Idempotency is required; exactly-once transport is not assumed.
 
+## Account exposure calculation
+
+Given caller-supplied mark prices, aggregate signed exposure as `net_notional = Σ(quantity × mark)`, gross exposure as `gross_notional = Σ(abs(quantity × mark))`, and unrealized P&L as `Σ(quantity × (mark − average_entry_price))`. Missing marks fail closed instead of silently understating exposure. These are raw instrument-price notionals; contract multipliers and account-currency conversion are intentionally not inferred.
+
 ## Reconciliation and management posture
 
 - Compare the latest supplied broker position snapshot to local non-zero positions.
