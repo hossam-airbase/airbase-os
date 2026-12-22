@@ -25,7 +25,11 @@ class EmergencyExitRequest:
 
 
 class EmergencyExitRejected(PermissionError):
-    pass
+    """Permanent policy rejection; operator must create a fresh valid exit intent."""
+
+
+class EmergencyExitDeferred(RuntimeError):
+    """Transient safety precondition; keep the protective event retryable."""
 
 
 class EmergencyExitPolicy:
@@ -41,7 +45,9 @@ class EmergencyExitPolicy:
             raise EmergencyExitRejected("BROKER_DISCONNECTED")
         if reconciliation_status != "MATCHED":
             raise EmergencyExitRejected("POSITION_RECONCILIATION_NOT_MATCHED")
-        if quote_age_seconds < 0 or quote_age_seconds > max_quote_age_seconds:
+        if (quote_age_seconds is None or max_quote_age_seconds is None
+                or max_quote_age_seconds <= 0 or quote_age_seconds < 0
+                or quote_age_seconds > max_quote_age_seconds):
             raise EmergencyExitRejected("EXIT_MARKET_DATA_STALE")
         if net == 0 or requested <= 0 or requested > abs(net):
             raise EmergencyExitRejected("EXIT_QUANTITY_EXCEEDS_OPEN_POSITION")
@@ -94,13 +100,13 @@ class EmergencyExitDispatchGuard:
         context = self.context_lookup(
             payload["account_id"], payload["environment"], payload["instrument"])
         if not context.get("broker_connected"):
-            raise EmergencyExitRejected("BROKER_DISCONNECTED")
+            raise EmergencyExitDeferred("BROKER_DISCONNECTED")
         if context.get("reconciliation_status") != "MATCHED":
-            raise EmergencyExitRejected("POSITION_RECONCILIATION_NOT_MATCHED")
+            raise EmergencyExitDeferred("POSITION_RECONCILIATION_NOT_MATCHED")
         age = context.get("quote_age_seconds")
         maximum = context.get("max_quote_age_seconds")
         if age is None or maximum is None or age < 0 or age > maximum:
-            raise EmergencyExitRejected("EXIT_MARKET_DATA_STALE")
+            raise EmergencyExitDeferred("EXIT_MARKET_DATA_STALE")
         position = self.position_lookup(
             payload["account_id"], payload["environment"], payload["instrument"])
         if position is None:
@@ -111,7 +117,7 @@ class EmergencyExitDispatchGuard:
             quantity=Decimal(payload["quantity"]),
             position_version=int(payload["position_version"]),
             idempotency_key=UUID(payload["idempotency_key"]),
-            reduce_only=bool(payload["reduce_only"]), reason=payload["reason"],
+            reduce_only=(payload.get("reduce_only") is True), reason=payload["reason"],
             position_quantity=Decimal(payload["position_quantity"]),
         )
         self.policy.revalidate(request, position)
