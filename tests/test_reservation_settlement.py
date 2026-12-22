@@ -6,6 +6,7 @@ from sqlalchemy.pool import StaticPool
 
 from airbase.safety import DurableRiskStore, reservations
 from airbase.reservation_settlement import FillBackedReservationSettlement, settlements
+from airbase.position_ledger import FillInput, PositionLedgerRepository
 
 
 class ReservationSettlementTests(unittest.TestCase):
@@ -22,6 +23,19 @@ class ReservationSettlementTests(unittest.TestCase):
 
     def tearDown(self):
         self.engine.dispose()
+
+    def test_position_ledger_replays_fill_into_reservation_settlement(self):
+        ledger = PositionLedgerRepository(self.engine, reservation_settlement=self.settlement)
+        fill = FillInput(
+            account_id="acct", environment="DEMO", instrument="EURUSD",
+            broker_fill_id="broker-fill-1", direction="BUY",
+            quantity=Decimal("0.5"), price=Decimal("1.2"),
+            order_id=self.order_id,
+        )
+        self.assertTrue(ledger.record_fill(fill))
+        self.assertFalse(ledger.record_fill(fill))
+        self.assertTrue(self.settlement.mark_order_terminal(self.order_id))
+        self.assertTrue(self.settlement.confirm_position_reconciled(self.order_id))
 
     def test_fill_settlement_is_idempotent_and_held_until_position_reconciliation(self):
         self.assertTrue(self.settlement.record_fill(
