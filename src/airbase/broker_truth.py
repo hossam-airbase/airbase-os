@@ -171,7 +171,7 @@ class BrokerTruthReconciler:
                 local_order = self.order_repository.get_order(order_id)
                 if local_order is not None:
                     broker_status = str(order["status"]).upper()
-                    if local_order["status"].startswith("PROTECTIVE_EXIT_"):
+                    if local_order.get("order_kind") == "PROTECTIVE_EXIT":
                         status_map = {
                             "FILLED": "PROTECTIVE_EXIT_FILLED",
                             "CLOSED": "PROTECTIVE_EXIT_FILLED",
