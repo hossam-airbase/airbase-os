@@ -37,6 +37,16 @@ class ReservationSettlementTests(unittest.TestCase):
         self.assertTrue(self.settlement.mark_order_terminal(self.order_id))
         self.assertTrue(self.settlement.confirm_position_reconciled(self.order_id))
 
+    def test_fill_exceeding_reserved_notional_is_quarantined(self):
+        self.assertTrue(self.settlement.record_fill(
+            "acct", "DEMO", self.order_id, "fill-over", Decimal("150")))
+        with self.engine.connect() as conn:
+            row = conn.execute(select(reservations).where(
+                reservations.c.reservation_id == self.reservation_id)).mappings().one()
+        self.assertEqual(row["status"], "SETTLEMENT_EXCEPTION")
+        self.assertFalse(self.settlement.mark_order_terminal(self.order_id))
+        self.assertFalse(self.settlement.confirm_position_reconciled(self.order_id))
+
     def test_fill_settlement_is_idempotent_and_held_until_position_reconciliation(self):
         self.assertTrue(self.settlement.record_fill(
             "acct", "DEMO", self.order_id, "fill-1", Decimal("45")))
