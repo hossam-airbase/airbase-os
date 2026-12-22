@@ -110,3 +110,14 @@ Required ML validation before any production influence:
 - Simulated accept-then-timeout transitions to unknown, then reconciles to accepted without a second submit.
 - LIVE environment remains rejected by the risk gate.
 - CI is green before merge.
+
+## Local PostgreSQL verification
+
+Install the PostgreSQL extra and point the repository at a PostgreSQL database:
+
+```bash
+python -m pip install -e ".[postgres]"
+export AIRBASE_DATABASE_URL="postgresql+psycopg://USER:PASSWORD@HOST:5432/airbase"
+```
+
+Apply `migrations/0001_tdp001_phase2_postgresql.sql` with the deployment migration process before application startup. CI provisions an isolated PostgreSQL 16 service and runs the migration/integration test. Never use the CI test credentials outside the ephemeral test service.
