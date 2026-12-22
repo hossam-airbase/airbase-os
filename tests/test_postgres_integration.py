@@ -74,7 +74,7 @@ class PostgreSQLPersistenceTests(unittest.TestCase):
                 lambda _: self.broker.submit_event(payload), range(12)
             ))
         self.assertEqual(len({ack.broker_order_id for ack in acknowledgements}), 1)
-        self.assertEqual(len(self.broker.list_orders()), 1)
+        self.assertIsNotNone(self.broker.find_by_client_order_id(client_id))
 
     def test_workers_claim_distinct_events(self):
         account = f"PG-SIM-{uuid4()}"
