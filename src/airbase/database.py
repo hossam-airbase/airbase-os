@@ -1,58 +1,150 @@
-import sqlite3
-from pathlib import Path
+"""Durable order and outbox persistence.
 
-
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS orders (
-    order_id TEXT PRIMARY KEY,
-    idempotency_key TEXT NOT NULL UNIQUE,
-    account_id TEXT NOT NULL,
-    environment TEXT NOT NULL,
-    instrument TEXT NOT NULL,
-    direction TEXT NOT NULL,
-    quantity TEXT NOT NULL,
-    status TEXT NOT NULL,
-    broker_order_id TEXT,
-    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
+PostgreSQL is the production target. SQLite is supported for deterministic unit tests
+and local development only. No broker/network calls belong inside these transactions.
 """
+from __future__ import annotations
 
+import hashlib
+import json
+from datetime import datetime, timezone
+from typing import Any
+from uuid import UUID, uuid4
+
+from sqlalchemy import (
+    JSON, DateTime, MetaData, String, Table, Column, UniqueConstraint,
+    create_engine, insert, select, update,
+)
+from sqlalchemy.engine import Engine
+from sqlalchemy.exc import IntegrityError
+
+metadata = MetaData()
+
+orders = Table(
+    "orders", metadata,
+    Column("order_id", String(36), primary_key=True),
+    Column("idempotency_key", String(36), nullable=False),
+    Column("payload_hash", String(64), nullable=False),
+    Column("account_id", String(128), nullable=False),
+    Column("environment", String(16), nullable=False),
+    Column("instrument", String(64), nullable=False),
+    Column("direction", String(8), nullable=False),
+    Column("quantity", String(64), nullable=False),
+    Column("status", String(32), nullable=False),
+    Column("broker_order_id", String(128)),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    UniqueConstraint("account_id", "environment", "idempotency_key",
+                     name="uq_orders_account_environment_idempotency"),
+)
+
+outbox = Table(
+    "outbox_events", metadata,
+    Column("event_id", String(36), primary_key=True),
+    Column("aggregate_id", String(36), nullable=False),
+    Column("event_type", String(128), nullable=False),
+    Column("payload", JSON, nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("published_at", DateTime(timezone=True)),
+    Column("attempts", String(16), nullable=False, default="0"),
+)
+
+def canonical_payload(intent: Any) -> dict[str, str]:
+    return {
+        "account_id": intent.account_id,
+        "environment": intent.environment.value,
+        "instrument": intent.instrument,
+        "direction": intent.direction.value,
+        "quantity": str(intent.quantity),
+    }
+
+def payload_digest(payload: dict[str, str]) -> str:
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+    return hashlib.sha256(encoded).hexdigest()
 
 class OrderRepository:
-    """SQLite bootstrap repository; PostgreSQL is the production target."""
+    """SQLAlchemy repository with atomic order + outbox insertion."""
 
-    def __init__(self, path: str = ":memory:") -> None:
-        if path != ":memory:":
-            Path(path).parent.mkdir(parents=True, exist_ok=True)
-        self.connection = sqlite3.connect(path, check_same_thread=False)
-        self.connection.row_factory = sqlite3.Row
-        self.connection.executescript(SCHEMA)
-        self.connection.commit()
+    def __init__(self, url: str = "sqlite+pysqlite:///:memory:", engine: Engine | None = None):
+        self.engine = engine or create_engine(url, future=True, pool_pre_ping=True)
+        metadata.create_all(self.engine)
 
-    def get_by_key(self, key: str):
-        row = self.connection.execute(
-            "SELECT * FROM orders WHERE idempotency_key = ?", (key,)
-        ).fetchone()
+    def create_or_get(self, intent: Any, status: str) -> tuple[dict[str, Any], bool]:
+        payload = canonical_payload(intent)
+        digest = payload_digest(payload)
+        order_id = str(uuid4())
+        now = datetime.now(timezone.utc)
+        row = {
+            "order_id": order_id,
+            "idempotency_key": str(intent.idempotency_key),
+            "payload_hash": digest,
+            **payload,
+            "status": status,
+            "broker_order_id": None,
+            "created_at": now,
+        }
+        try:
+            with self.engine.begin() as conn:
+                conn.execute(insert(orders).values(**row))
+                conn.execute(insert(outbox).values(
+                    event_id=str(uuid4()), aggregate_id=order_id,
+                    event_type="OrderSubmissionRequested",
+                    payload={"order_id": order_id, "client_order_id": order_id,
+                             "idempotency_key": str(intent.idempotency_key), **payload},
+                    created_at=now, published_at=None, attempts="0",
+                ))
+            return row, True
+        except IntegrityError:
+            # A concurrent writer may have won the unique-key race. Read only after
+            # the failed transaction has rolled back.
+            existing = self.get_by_key(intent.account_id, intent.environment.value,
+                                       str(intent.idempotency_key))
+            if existing is None:
+                raise
+            if existing["payload_hash"] != digest:
+                raise IdempotencyConflict(
+                    "Idempotency key was already used with a different order payload."
+                )
+            return existing, False
+
+    def get_by_key(self, account_id: str, environment: str, key: str):
+        with self.engine.connect() as conn:
+            row = conn.execute(select(orders).where(
+                orders.c.account_id == account_id,
+                orders.c.environment == environment,
+                orders.c.idempotency_key == key,
+            )).mappings().first()
         return dict(row) if row else None
 
-    def insert_pending(self, row: dict[str, str]) -> None:
-        self.connection.execute(
-            """INSERT INTO orders
-            (order_id, idempotency_key, account_id, environment, instrument,
-             direction, quantity, status)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-            (row["order_id"], row["idempotency_key"], row["account_id"],
-             row["environment"], row["instrument"], row["direction"],
-             row["quantity"], row["status"]),
-        )
-        self.connection.commit()
+    def get_order(self, order_id: str):
+        with self.engine.connect() as conn:
+            row = conn.execute(select(orders).where(
+                orders.c.order_id == order_id
+            )).mappings().first()
+        return dict(row) if row else None
 
-    def update(self, order_id: str, status: str, broker_order_id: str | None) -> None:
-        self.connection.execute(
-            "UPDATE orders SET status = ?, broker_order_id = ? WHERE order_id = ?",
-            (status, broker_order_id, order_id),
-        )
-        self.connection.commit()
+    def update_status(self, order_id: str, status: str,
+                      broker_order_id: str | None = None) -> None:
+        with self.engine.begin() as conn:
+            conn.execute(update(orders).where(orders.c.order_id == order_id).values(
+                status=status, broker_order_id=broker_order_id
+            ))
+
+    def unresolved_orders(self) -> list[dict[str, Any]]:
+        with self.engine.connect() as conn:
+            rows = conn.execute(select(orders).where(
+                orders.c.status.in_(["SUBMISSION_PENDING", "SUBMISSION_UNKNOWN"])
+            )).mappings().all()
+        return [dict(row) for row in rows]
+
+    def pending_outbox(self, limit: int = 100) -> list[dict[str, Any]]:
+        with self.engine.connect() as conn:
+            rows = conn.execute(select(outbox).where(
+                outbox.c.published_at.is_(None)
+            ).order_by(outbox.c.created_at).limit(limit)).mappings().all()
+        return [dict(row) for row in rows]
 
     def close(self) -> None:
-        self.connection.close()
+        self.engine.dispose()
+
+class IdempotencyConflict(ValueError):
+    """Same idempotency scope/key was presented with a different payload."""
