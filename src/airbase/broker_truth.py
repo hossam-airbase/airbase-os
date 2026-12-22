@@ -50,6 +50,7 @@ class BrokerTruthReport:
     reservations_released: int
     position_status: str
     discrepancy_count: int
+    orders_updated: int = 0
 
 
 class BrokerTruthReconciler:
@@ -58,7 +59,7 @@ class BrokerTruthReconciler:
     def __init__(self, broker: BrokerTruthAdapter, ledger: PositionLedgerRepository,
                  settlement: FillBackedReservationSettlement,
                  exposure_reconciler: AccountExposureReconciler,
-                 max_snapshot_age_seconds: float = 30.0):
+                 max_snapshot_age_seconds: float = 30.0, order_repository=None):
         if max_snapshot_age_seconds <= 0:
             raise ValueError("Snapshot freshness limit must be positive.")
         self.broker = broker
@@ -66,6 +67,7 @@ class BrokerTruthReconciler:
         self.settlement = settlement
         self.exposure_reconciler = exposure_reconciler
         self.max_snapshot_age_seconds = max_snapshot_age_seconds
+        self.order_repository = order_repository
 
     def reconcile_account(self, account_id: str, environment: str) -> BrokerTruthReport:
         truth = self.broker.fetch_account_truth(account_id, environment)
@@ -155,7 +157,7 @@ class BrokerTruthReconciler:
             account_id, environment, truth.positions, truth.captured_at
         )
 
-        terminal_orders = released = consumed = 0
+        terminal_orders = released = consumed = orders_updated = 0
         for order in truth.orders:
             if order.get("account_id") != account_id or order.get("environment") != environment:
                 raise ValueError("Broker order scope mismatch.")
@@ -165,6 +167,31 @@ class BrokerTruthReconciler:
             if not order_id:
                 raise ValueError("Broker order is missing its client OMS order identity.")
             terminal_orders += 1
+            if self.order_repository is not None:
+                local_order = self.order_repository.get_order(order_id)
+                if local_order is not None:
+                    broker_status = str(order["status"]).upper()
+                    if local_order["status"].startswith("PROTECTIVE_EXIT_"):
+                        status_map = {
+                            "FILLED": "PROTECTIVE_EXIT_FILLED",
+                            "CLOSED": "PROTECTIVE_EXIT_FILLED",
+                            "CANCELLED": "PROTECTIVE_EXIT_CANCELLED",
+                            "REJECTED": "PROTECTIVE_EXIT_REJECTED",
+                            "EXPIRED": "PROTECTIVE_EXIT_EXPIRED",
+                        }
+                    else:
+                        status_map = {
+                            "FILLED": "BROKER_FILLED",
+                            "CLOSED": "BROKER_FILLED",
+                            "CANCELLED": "BROKER_CANCELLED",
+                            "REJECTED": "BROKER_REJECTED",
+                            "EXPIRED": "BROKER_EXPIRED",
+                        }
+                    mapped = status_map.get(broker_status)
+                    if mapped:
+                        self.order_repository.update_status(
+                            order_id, mapped, order.get("broker_order_id"))
+                        orders_updated += 1
             has_fill = order_id in fill_order_ids
             if has_fill:
                 self.settlement.mark_order_terminal(order_id)
@@ -180,4 +207,5 @@ class BrokerTruthReconciler:
             terminal_orders=terminal_orders, reservations_consumed=consumed,
             reservations_released=released, position_status=position_result.status,
             discrepancy_count=position_result.discrepancy_count,
+            orders_updated=orders_updated,
         )
