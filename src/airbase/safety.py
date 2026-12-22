@@ -146,8 +146,10 @@ class DurableRiskStore:
                 protective_exit_fences.c.account_id == account_id,
                 protective_exit_fences.c.environment == environment,
                 protective_exit_fences.c.idempotency_key == key,
-            )).first()
+            )).mappings().first()
             if prior is not None:
+                if prior["order_id"] != payload["order_id"]:
+                    raise ValueError("Protective dispatch idempotency key conflicts with another order.")
                 return "UNCERTAIN"
             conn.execute(insert(protective_exit_fences).values(
                 account_id=account_id, environment=environment,
