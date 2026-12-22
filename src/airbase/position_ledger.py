@@ -44,6 +44,27 @@ fills = Table(
                      name="uq_fills_broker_reference"),
 )
 
+
+fill_corrections = Table(
+    "fill_corrections", ledger_metadata,
+    Column("correction_id", Uuid(as_uuid=False), primary_key=True),
+    Column("account_id", String(128), nullable=False),
+    Column("environment", String(16), nullable=False),
+    Column("instrument", String(64), nullable=False),
+    Column("original_broker_fill_id", String(160), nullable=False),
+    Column("broker_correction_id", String(160), nullable=False),
+    Column("action", String(12), nullable=False),
+    Column("replacement_direction", String(8)),
+    Column("replacement_quantity", Numeric(28, 12)),
+    Column("replacement_price", Numeric(28, 12)),
+    Column("replacement_commission", Numeric(28, 12)),
+    Column("reason", String, nullable=False),
+    Column("occurred_at", DateTime(timezone=True), nullable=False),
+    Column("recorded_at", DateTime(timezone=True), nullable=False),
+    UniqueConstraint("account_id", "environment", "broker_correction_id",
+                     name="uq_fill_correction_reference"),
+)
+
 position_events = Table(
     "position_events", ledger_metadata,
     Column("event_id", Uuid(as_uuid=False), primary_key=True),
@@ -167,6 +188,45 @@ class FillInput:
             raise ValueError("Account, instrument and broker fill reference are required.")
         if _decimal(self.quantity) <= 0 or _decimal(self.price) <= 0:
             raise ValueError("Fill quantity and price must be positive.")
+
+
+
+@dataclass(frozen=True)
+class FillCorrectionInput:
+    account_id: str
+    environment: str
+    instrument: str
+    original_broker_fill_id: str
+    broker_correction_id: str
+    action: str
+    reason: str
+    replacement_direction: str | None = None
+    replacement_quantity: Decimal | None = None
+    replacement_price: Decimal | None = None
+    replacement_commission: Decimal = Decimal("0")
+    occurred_at: datetime | None = None
+
+    def __post_init__(self) -> None:
+        if self.environment not in {"DEMO", "LIVE"}:
+            raise ValueError("Unsupported account environment.")
+        if self.action not in {"VOID", "REPLACE"}:
+            raise ValueError("Correction action must be VOID or REPLACE.")
+        if not all((self.account_id, self.instrument, self.original_broker_fill_id,
+                    self.broker_correction_id, self.reason)):
+            raise ValueError("Correction identity and reason are required.")
+        if self.action == "REPLACE":
+            if self.replacement_direction not in {"BUY", "SELL"}:
+                raise ValueError("Replacement direction must be BUY or SELL.")
+            if self.replacement_quantity is None or _decimal(self.replacement_quantity) <= 0:
+                raise ValueError("Replacement quantity must be positive.")
+            if self.replacement_price is None or _decimal(self.replacement_price) <= 0:
+                raise ValueError("Replacement price must be positive.")
+            if _decimal(self.replacement_commission) < 0:
+                raise ValueError("Replacement commission cannot be negative.")
+        elif any(value is not None for value in (
+            self.replacement_direction, self.replacement_quantity, self.replacement_price
+        )):
+            raise ValueError("VOID corrections cannot contain replacement values.")
 
 
 @dataclass(frozen=True)
@@ -303,6 +363,148 @@ class PositionLedgerRepository:
         except IntegrityError:
             # A duplicate delivery rolls back both the fill and projection update.
             return False
+
+
+    def record_fill_correction(self, correction: FillCorrectionInput) -> bool:
+        """Append a broker correction and rebuild its position without mutating source fills."""
+        now = _now()
+        try:
+            with self.engine.begin() as conn:
+                original = conn.execute(select(fills).where(and_(
+                    fills.c.account_id == correction.account_id,
+                    fills.c.environment == correction.environment,
+                    fills.c.instrument == correction.instrument,
+                    fills.c.broker_fill_id == correction.original_broker_fill_id,
+                )).with_for_update()).mappings().first()
+                if original is None:
+                    raise ValueError("Correction references an unknown broker fill.")
+                conn.execute(insert(fill_corrections).values(
+                    correction_id=str(uuid4()), account_id=correction.account_id,
+                    environment=correction.environment, instrument=correction.instrument,
+                    original_broker_fill_id=correction.original_broker_fill_id,
+                    broker_correction_id=correction.broker_correction_id,
+                    action=correction.action,
+                    replacement_direction=correction.replacement_direction,
+                    replacement_quantity=(
+                        _decimal(correction.replacement_quantity)
+                        if correction.replacement_quantity is not None else None
+                    ),
+                    replacement_price=(
+                        _decimal(correction.replacement_price)
+                        if correction.replacement_price is not None else None
+                    ),
+                    replacement_commission=_decimal(correction.replacement_commission),
+                    reason=correction.reason,
+                    occurred_at=correction.occurred_at or now, recorded_at=now,
+                ))
+                conn.execute(insert(position_events).values(
+                    event_id=str(uuid4()), account_id=correction.account_id,
+                    environment=correction.environment, instrument=correction.instrument,
+                    source_event_key=f"correction:{correction.broker_correction_id}",
+                    event_type="FILL_CORRECTION",
+                    payload={
+                        "original_broker_fill_id": correction.original_broker_fill_id,
+                        "broker_correction_id": correction.broker_correction_id,
+                        "action": correction.action, "reason": correction.reason,
+                    },
+                    occurred_at=correction.occurred_at or now, recorded_at=now,
+                ))
+                self._rebuild_position_projection(
+                    conn, correction.account_id, correction.environment,
+                    correction.instrument, now,
+                )
+            return True
+        except IntegrityError:
+            return False
+
+    def _rebuild_position_projection(self, conn, account_id: str,
+                                     environment: str, instrument: str,
+                                     now: datetime) -> None:
+        """Replay immutable fills, correction instructions and financing events."""
+        conn.execute(select(positions).where(and_(
+            positions.c.account_id == account_id,
+            positions.c.environment == environment,
+            positions.c.instrument == instrument,
+        )).with_for_update()).mappings().first()
+        fill_rows = conn.execute(select(fills).where(and_(
+            fills.c.account_id == account_id,
+            fills.c.environment == environment,
+            fills.c.instrument == instrument,
+        ))).mappings().all()
+        corrections = conn.execute(select(fill_corrections).where(and_(
+            fill_corrections.c.account_id == account_id,
+            fill_corrections.c.environment == environment,
+            fill_corrections.c.instrument == instrument,
+        )).order_by(fill_corrections.c.occurred_at, fill_corrections.c.correction_id)).mappings().all()
+        correction_by_fill = {}
+        for item in corrections:
+            correction_by_fill[item["original_broker_fill_id"]] = item
+
+        replay = []
+        for row in fill_rows:
+            correction = correction_by_fill.get(row["broker_fill_id"])
+            if correction is not None and correction["action"] == "VOID":
+                continue
+            direction = row["direction"]
+            quantity = _decimal(row["quantity"])
+            price = _decimal(row["price"])
+            commission = _decimal(row["commission"])
+            if correction is not None and correction["action"] == "REPLACE":
+                direction = correction["replacement_direction"]
+                quantity = _decimal(correction["replacement_quantity"])
+                price = _decimal(correction["replacement_price"])
+                commission = _decimal(correction["replacement_commission"])
+            replay.append((
+                row["executed_at"], str(row["fill_id"]), "FILL",
+                direction, quantity, price, commission, Decimal("0"),
+            ))
+
+        finance_rows = conn.execute(select(position_events).where(and_(
+            position_events.c.account_id == account_id,
+            position_events.c.environment == environment,
+            position_events.c.instrument == instrument,
+            position_events.c.event_type == "FINANCING",
+        ))).mappings().all()
+        for row in finance_rows:
+            replay.append((
+                row["occurred_at"], row["source_event_key"], "FINANCING",
+                None, Decimal("0"), Decimal("0"), Decimal("0"),
+                _decimal(row["payload"]["amount"]),
+            ))
+        replay.sort(key=lambda item: (item[0], item[1]))
+
+        net_q = avg = realized = fees = financing = Decimal("0")
+        for _, _, kind, direction, quantity, price, commission, finance in replay:
+            if kind == "FINANCING":
+                financing += finance
+                continue
+            delta = quantity if direction == "BUY" else -quantity
+            new_q = net_q + delta
+            if net_q == 0 or (net_q > 0 and delta > 0) or (net_q < 0 and delta < 0):
+                avg = ((abs(net_q) * avg + abs(delta) * price) /
+                       (abs(net_q) + abs(delta)))
+            else:
+                closed = min(abs(net_q), abs(delta))
+                realized += closed * (price - avg) * (
+                    Decimal("1") if net_q > 0 else Decimal("-1")
+                )
+                if new_q == 0:
+                    avg = Decimal("0")
+                elif (new_q > 0) != (net_q > 0):
+                    avg = price
+            net_q = new_q
+            fees += commission
+
+        conn.execute(update(positions).where(and_(
+            positions.c.account_id == account_id,
+            positions.c.environment == environment,
+            positions.c.instrument == instrument,
+        )).values(
+            net_quantity=net_q, average_entry_price=avg,
+            realized_pnl=realized, fees_total=fees,
+            financing_total=financing,
+            version=positions.c.version + 1, updated_at=now,
+        ))
 
     def record_financing(self, account_id: str, environment: str, instrument: str,
                          amount: Decimal, source_event_key: str,
