@@ -6,6 +6,7 @@ must additionally pass AirbaseAuthenticationMiddleware and exact server grants.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import Callable, Optional
 
@@ -38,8 +39,19 @@ class AirbaseApiApplication:
             )
 
     async def __call__(self, scope, receive, send):
-        if scope.get("type") != "http":
-            await self._respond(send, 404, {"error": "NOT_FOUND"})
+        scope_type = scope.get("type")
+        if scope_type == "lifespan":
+            while True:
+                message = await receive()
+                if message["type"] == "lifespan.startup":
+                    await send({"type": "lifespan.startup.complete"})
+                elif message["type"] == "lifespan.shutdown":
+                    await send({"type": "lifespan.shutdown.complete"})
+                    return
+        if scope_type == "websocket":
+            await send({"type": "websocket.close", "code": 1003})
+            return
+        if scope_type != "http":
             return
 
         method = scope.get("method", "GET").upper()
@@ -76,7 +88,7 @@ class AirbaseApiApplication:
             await self._respond(send, 401, {"error": "AUTHENTICATION_REQUIRED"})
             return
         try:
-            claims = self.identity_verifier.verify(credential.strip())
+            claims = await asyncio.to_thread(self.identity_verifier.verify, credential.strip())
             subject = claims.get("sub")
             issuer = claims.get("iss")
             auth_time = claims.get("auth_time")
