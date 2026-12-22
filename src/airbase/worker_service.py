@@ -1,0 +1,42 @@
+"""Process entrypoint for the simulated-broker outbox worker."""
+from __future__ import annotations
+
+import logging
+import os
+import signal
+from threading import Event
+
+from airbase.broker import SimulatedBroker
+from airbase.database import OrderRepository
+from airbase.outbox import OutboxWorker
+
+
+def main() -> None:
+    logging.basicConfig(
+        level=os.getenv("AIRBASE_LOG_LEVEL", "INFO").upper(),
+        format="%(asctime)s %(levelname)s %(name)s %(message)s",
+    )
+    stop_event = Event()
+    for signum in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(signum, lambda _signum, _frame: stop_event.set())
+
+    repository = OrderRepository(os.getenv("AIRBASE_DATABASE_URL"))
+    broker = SimulatedBroker(repository)
+    worker = OutboxWorker(
+        repository, broker,
+        lease_seconds=int(os.getenv("AIRBASE_OUTBOX_LEASE_SECONDS", "30")),
+    )
+    try:
+        logging.getLogger(__name__).info("Starting simulated-broker outbox worker")
+        worker.run_forever(
+            stop_event,
+            poll_interval=float(os.getenv("AIRBASE_OUTBOX_POLL_SECONDS", "1")),
+            batch_size=int(os.getenv("AIRBASE_OUTBOX_BATCH_SIZE", "20")),
+        )
+    finally:
+        repository.close()
+        logging.getLogger(__name__).info("Stopped simulated-broker outbox worker")
+
+
+if __name__ == "__main__":
+    main()
