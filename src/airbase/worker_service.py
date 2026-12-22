@@ -20,7 +20,10 @@ def main() -> None:
     for signum in (signal.SIGINT, signal.SIGTERM):
         signal.signal(signum, lambda _signum, _frame: stop_event.set())
 
-    repository = OrderRepository(os.getenv("AIRBASE_DATABASE_URL"))
+    database_url = os.getenv("AIRBASE_DATABASE_URL")
+    if not database_url or database_url in ("sqlite:///:memory:", "sqlite+pysqlite:///:memory:"):
+        raise RuntimeError("Set AIRBASE_DATABASE_URL to a durable database before starting the worker.")
+    repository = OrderRepository(database_url)
     broker = SimulatedBroker(repository)
     worker = OutboxWorker(
         repository, broker,
