@@ -164,6 +164,7 @@ class VerticalSliceTests(unittest.TestCase):
         self.assertEqual(report.dead_lettered, 1)
         self.assertEqual(self.repository.get_order(str(result.order_id))["status"], "SUBMISSION_UNKNOWN")
         self.assertEqual(self.repository.claim_outbox(), [])
+        self.assertEqual(len(self.repository.dead_lettered_outbox()), 1)
         reconciliation = self.reconciler.run_once()
         self.assertEqual(reconciliation.reconciled, 1)
         self.assertEqual(self.repository.get_order(str(result.order_id))["status"], "ACCEPTED")
