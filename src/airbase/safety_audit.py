@@ -12,7 +12,7 @@ import json
 from uuid import uuid4
 
 from sqlalchemy import (
-    BigInteger, Column, DateTime, MetaData, String, Table, UniqueConstraint,
+    BigInteger, Column, DateTime, MetaData, String, Table, UniqueConstraint, Uuid,
     insert, select,
 )
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -43,7 +43,7 @@ class SafetyAuthorizer:
 audit_metadata = MetaData()
 audit_events = Table(
     "risk_safety_audit_events", audit_metadata,
-    Column("event_id", String(36), primary_key=True),
+    Column("event_id", Uuid(as_uuid=False), primary_key=True),
     Column("sequence_no", BigInteger, nullable=False),
     Column("account_id", String(128), nullable=False),
     Column("environment", String(16), nullable=False),
