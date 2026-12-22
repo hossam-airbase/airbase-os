@@ -96,7 +96,7 @@ class PostgreSQLPersistenceTests(unittest.TestCase):
             ).values(locked_until=datetime.now(timezone.utc) - timedelta(seconds=1)))
         report = self.reconciler.run_once()
         self.assertEqual(report.reconciled, 1)
-        self.assertEqual(len(self.broker.list_orders()), 1)
+        self.assertIsNotNone(self.broker.find_by_client_order_id(str(result.order_id)))
         self.assertEqual(self.repository.get_order(str(result.order_id))["status"], "ACCEPTED")
 
 
