@@ -265,7 +265,9 @@ class FirstAdminBootstrap:
                 if active_count:
                     raise ValueError("FIRST_ADMIN_BOOTSTRAP_NOT_ALLOWED_GRANTS_ALREADY_EXIST")
 
-                self._lock_scope(conn, account_id, environment, now)
+                AuditedOperatorGrantController._lock_scope(
+                    conn, account_id, environment, now
+                )
                 for permission in self.INITIAL_PERMISSIONS:
                     grant_id = str(uuid4())
                     conn.execute(insert(operator_grants).values(
@@ -274,7 +276,7 @@ class FirstAdminBootstrap:
                         environment=environment, active=True,
                         created_at=now, revoked_at=None,
                     ))
-                    self._append_audit(
+                    AuditedOperatorGrantController._append_audit(
                         conn, actor, account_id, environment,
                         "identity.bootstrap.first_admin", True,
                         f"{reason}: granted {permission}", now,
