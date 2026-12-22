@@ -7,15 +7,17 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
-    JSON, DateTime, MetaData, String, Table, Column, UniqueConstraint,
+    JSON, DateTime, Integer, MetaData, Numeric, String, Table, Column, UniqueConstraint, Uuid,
     create_engine, insert, select, update,
 )
 from sqlalchemy.engine import Engine
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.pool import StaticPool
 from sqlalchemy.exc import IntegrityError
 
@@ -23,14 +25,14 @@ metadata = MetaData()
 
 orders = Table(
     "orders", metadata,
-    Column("order_id", String(36), primary_key=True),
-    Column("idempotency_key", String(36), nullable=False),
+    Column("order_id", Uuid(as_uuid=False), primary_key=True),
+    Column("idempotency_key", Uuid(as_uuid=False), nullable=False),
     Column("payload_hash", String(64), nullable=False),
     Column("account_id", String(128), nullable=False),
     Column("environment", String(16), nullable=False),
     Column("instrument", String(64), nullable=False),
     Column("direction", String(8), nullable=False),
-    Column("quantity", String(64), nullable=False),
+    Column("quantity", Numeric(28, 12), nullable=False),
     Column("status", String(32), nullable=False),
     Column("broker_order_id", String(128)),
     Column("created_at", DateTime(timezone=True), nullable=False),
@@ -40,13 +42,13 @@ orders = Table(
 
 outbox = Table(
     "outbox_events", metadata,
-    Column("event_id", String(36), primary_key=True),
-    Column("aggregate_id", String(36), nullable=False),
+    Column("event_id", Uuid(as_uuid=False), primary_key=True),
+    Column("aggregate_id", Uuid(as_uuid=False), nullable=False),
     Column("event_type", String(128), nullable=False),
-    Column("payload", JSON, nullable=False),
+    Column("payload", JSON().with_variant(JSONB, "postgresql"), nullable=False),
     Column("created_at", DateTime(timezone=True), nullable=False),
     Column("published_at", DateTime(timezone=True)),
-    Column("attempts", String(16), nullable=False, default="0"),
+    Column("attempts", Integer, nullable=False, default=0),
 )
 
 def canonical_payload(intent: Any) -> dict[str, str]:
@@ -65,7 +67,7 @@ def payload_digest(payload: dict[str, str]) -> str:
 class OrderRepository:
     """SQLAlchemy repository with atomic order + outbox insertion."""
 
-    def __init__(self, url: str = "sqlite+pysqlite:///:memory:", engine: Engine | None = None):
+    def __init__(self, url: str | None = None, engine: Engine | None = None):
         if engine is not None:
             self.engine = engine
         elif url in ("sqlite:///:memory:", "sqlite+pysqlite:///:memory:"):
@@ -98,7 +100,7 @@ class OrderRepository:
                     event_type="OrderSubmissionRequested",
                     payload={"order_id": order_id, "client_order_id": order_id,
                              "idempotency_key": str(intent.idempotency_key), **payload},
-                    created_at=now, published_at=None, attempts="0",
+                    created_at=now, published_at=None, attempts=0,
                 ))
             return row, True
         except IntegrityError:
