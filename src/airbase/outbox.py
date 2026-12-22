@@ -70,10 +70,21 @@ class OutboxWorker:
                             continue
                     ack = self.broker.submit_event(payload)
                 elif event_type == "ProtectiveExitRequested":
-                    if self.protective_exit_validator is None:
-                        raise PermissionError("PROTECTIVE_EXIT_VALIDATOR_NOT_CONFIGURED")
-                    if not hasattr(self.broker, "submit_reduce_only_exit"):
-                        raise RuntimeError("BROKER_REDUCE_ONLY_EXIT_NOT_SUPPORTED")
+                    unsupported = (
+                        "PROTECTIVE_EXIT_VALIDATOR_NOT_CONFIGURED"
+                        if self.protective_exit_validator is None else
+                        "BROKER_REDUCE_ONLY_EXIT_NOT_SUPPORTED"
+                        if not hasattr(self.broker, "submit_reduce_only_exit") else None
+                    )
+                    if unsupported:
+                        if self.repository.block_protective_exit_before_dispatch(
+                            event["event_id"], event["lock_token"], event["aggregate_id"],
+                            unsupported,
+                        ):
+                            blocked += 1
+                        else:
+                            stale += 1
+                        continue
                     # Deliberately bypasses the entry kill switch: exits reduce risk.
                     try:
                         self.protective_exit_validator(payload)
