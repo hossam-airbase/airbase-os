@@ -23,7 +23,7 @@ The service validates that the initialized Firebase Admin app matches the config
 
 The browser calls only same-origin `/api/v1/identity/me`. Next.js forwards the request to the API server. The Firebase ID token is held in Firebase's in-memory persistence and sent in a Bearer header; it is not written to localStorage or IndexedDB. The API response contains only UID subject, issuer, authentication time and an explicit `authorization: not_evaluated` marker.
 
-## Hosted deployment
+## Container build\n\nThe minimal API image is defined in `Dockerfile.api`:\n\n```bash\ndocker build -f Dockerfile.api -t airbase-api:dev .\n```\n\nThe image binds to `0.0.0.0:8080`. Supply `AIRBASE_FIREBASE_PROJECT_ID` and a workload identity / attached service identity at runtime. Do not bake credentials into image layers or build arguments.\n\n## Hosted deployment
 
 - Terminate TLS at a trusted ingress/reverse proxy. Never expose the API over public plaintext HTTP.
 - Bind the service to the container interface/port required by the hosting platform using `AIRBASE_API_HOST` and `AIRBASE_API_PORT`.
