@@ -1,10 +1,10 @@
 # Firebase Authentication — initial identity provider
 
-**Status:** Firebase adapter, ASGI API authentication middleware, audited operator-grant administration, and one-time first-admin bootstrap implemented. Firebase project provisioning and real-provider acceptance remain deployment work.
+**Status:** Firebase Admin adapter, ASGI API authentication middleware, audited operator-grant administration, one-time first-admin bootstrap, and the initial Next.js Firebase client are implemented. The development project and Web App are provisioned; real-provider sign-in acceptance and production API/session integration remain open.
 
 ## Decision
 
-Use standard Firebase Authentication as the initial managed identity provider. Start on the Firebase Spark (no-cost) plan with:
+Use standard Firebase Authentication as the initial managed identity provider. The development project `airbase-os-development` (project number `1002871231726`) and its Web App are provisioned. Keep the project on the Firebase Spark (no-cost) plan with:
 - Google sign-in;
 - email/password sign-in;
 - no phone/SMS authentication;
@@ -61,7 +61,7 @@ Grant writes must be exposed only through a separately authenticated administrat
 - Enable MFA where supported by the selected Firebase configuration and threat model; do not assume MFA is automatically enforced by enabling Google sign-in.
 - Protect service credentials with workload identity; rotate any service-account key that is ever created.
 - Keep Firebase UID stable as the external subject and map it to an internal Airbase user record.
-- Never store Firebase ID tokens in localStorage. Prefer secure server-managed sessions or in-memory short-lived tokens with strict CSP and CSRF controls appropriate to the chosen frontend flow.
+- Never store Firebase ID tokens in localStorage or IndexedDB. The initial web client explicitly uses Firebase `inMemoryPersistence` and obtains a short-lived ID token only when an API call is made. A page reload requires sign-in again. The authenticated API client sends the token in a Bearer header over TLS with `cache: no-store` and no ambient cookies. A persistent server-managed Firebase session-cookie exchange, including CSRF protection and cookie rotation/revocation, remains a separate backend acceptance item.
 - Configure rate limits, login abuse monitoring, account recovery controls and security alerts.
 - No live trading authorization is implied by successful authentication.
 
@@ -70,10 +70,10 @@ Grant writes must be exposed only through a separately authenticated administrat
 - Create separate Firebase dev/test/prod projects.
 - Verify real Google and email/password sign-in from the frontend.
 - Exercise token expiry, revoked refresh-token/session, disabled user and project/audience mismatch.
-- Mount AirbaseAuthenticationMiddleware on every protected account route with an explicit server-side route-policy resolver.
+- Mount AirbaseAuthenticationMiddleware on every protected account route with an explicit server-side route-policy resolver; this is not yet done.
 - Run FirstAdminBootstrap once from a protected deployment command; never expose it as an HTTP endpoint.
 - Provision grant administration and DB role separation; verify audit rows cannot be updated, deleted or truncated.
-- Validate security rules, CORS, CSRF, session lifecycle and account recovery.
+- Validate security rules, CORS, CSRF, session lifecycle and account recovery. The initial memory-only session is intentionally non-persistent.
 - Keep live trading disabled until the separate broker, risk and operational gates pass.
 
 ## Cost controls
