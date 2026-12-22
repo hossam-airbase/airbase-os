@@ -17,6 +17,8 @@ CREATE TABLE IF NOT EXISTS fill_corrections (
     recorded_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     CONSTRAINT uq_fill_correction_reference
         UNIQUE (account_id, environment, broker_correction_id),
+    CONSTRAINT uq_fill_single_effective_correction
+        UNIQUE (account_id, environment, original_broker_fill_id),
     CONSTRAINT ck_fill_correction_replacement CHECK (
         (action = 'VOID' AND replacement_direction IS NULL
             AND replacement_quantity IS NULL AND replacement_price IS NULL
