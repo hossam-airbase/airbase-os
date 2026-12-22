@@ -135,6 +135,64 @@ class OrderRepository:
                 )
             return existing, False
 
+    def create_protective_exit(self, request: Any) -> tuple[dict[str, Any], bool]:
+        """Persist a validated reduce-only exit and its outbox event atomically."""
+        payload = {
+            "order_id": str(uuid4()),
+            "client_order_id": None,
+            "account_id": request.account_id,
+            "environment": request.environment,
+            "instrument": request.instrument,
+            "direction": request.direction.value,
+            "quantity": str(request.quantity),
+            "idempotency_key": str(request.idempotency_key),
+            "reduce_only": True,
+            "position_version": int(request.position_version),
+            "position_quantity": str(request.position_quantity),
+            "reason": request.reason,
+        }
+        payload["client_order_id"] = payload["order_id"]
+        digest = payload_digest(type("ProtectivePayload", (), {
+            "account_id": payload["account_id"],
+            "environment": type("Env", (), {"value": payload["environment"]})(),
+            "instrument": payload["instrument"],
+            "direction": type("Dir", (), {"value": payload["direction"]})(),
+            "quantity": request.quantity,
+        })())
+        # Include protective semantics and the source position version in the hash.
+        import hashlib
+        digest = hashlib.sha256(json.dumps(payload, sort_keys=True,
+            separators=(",", ":")).encode()).hexdigest()
+        now = datetime.now(timezone.utc)
+        row = {
+            "order_id": payload["order_id"], "idempotency_key": payload["idempotency_key"],
+            "payload_hash": digest, "account_id": payload["account_id"],
+            "environment": payload["environment"], "instrument": payload["instrument"],
+            "direction": payload["direction"], "quantity": request.quantity,
+            "status": "PROTECTIVE_EXIT_PENDING", "broker_order_id": None,
+            "created_at": now, "updated_at": now,
+        }
+        try:
+            with self.engine.begin() as conn:
+                conn.execute(insert(orders).values(**row))
+                conn.execute(insert(outbox).values(
+                    event_id=str(uuid4()), aggregate_id=payload["order_id"],
+                    event_type="ProtectiveExitRequested", payload=payload,
+                    created_at=now, published_at=None, attempts=0,
+                    available_at=now, locked_until=None, lock_token=None,
+                ))
+            return row, True
+        except IntegrityError:
+            existing = self.get_by_key(payload["account_id"], payload["environment"],
+                                       payload["idempotency_key"])
+            if existing is None:
+                raise
+            if existing["payload_hash"] != digest:
+                raise IdempotencyConflict(
+                    "Protective exit idempotency key reused with a different payload."
+                )
+            return existing, False
+
     def get_by_key(self, account_id: str, environment: str, key: str):
         with self.engine.connect() as conn:
             row = conn.execute(select(orders).where(
