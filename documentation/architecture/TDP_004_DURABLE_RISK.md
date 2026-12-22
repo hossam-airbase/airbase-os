@@ -60,7 +60,7 @@ IDs are never accepted as proof of identity.
 Each activation/deactivation and its audit record commit in the same database
 transaction under the account lock. The append-only audit event records action,
 scope, reason, verified subject/issuer/session, timestamp, sequence, previous
-hash and SHA-256 event hash. A database trigger rejects UPDATE/DELETE. The
+hash and SHA-256 event hash. Database triggers reject UPDATE, DELETE and TRUNCATE. The
 chain verifier checks sequence continuity, linkage and event hashes.
 
 The repository currently supplies the authorizer contract and test adapters,
@@ -124,6 +124,7 @@ broker fill and position reconciliation remain authoritative.
 
 ## New migrations
 
-- 0008: authenticated safety audit history with database-level UPDATE/DELETE guard.
+- 0008: authenticated safety audit history with database-level UPDATE/DELETE/TRUNCATE guard.
+- 0009: durable order-kind classification for protective exits.
 - Migration 0006 widens reservation status storage to support long settlement
   states and includes SETTLEMENT_EXCEPTION.
