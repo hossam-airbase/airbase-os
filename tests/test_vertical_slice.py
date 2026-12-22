@@ -124,10 +124,12 @@ class VerticalSliceTests(unittest.TestCase):
 
     def test_outbox_is_committed_with_order(self):
         self.activate()
-        result = self.oms.submit(self.make_intent())
+        intent = self.make_intent()
+        row, created = self.repository.create_or_get(intent, "SUBMISSION_PENDING")
         events = self.repository.pending_outbox()
+        self.assertTrue(created)
         self.assertEqual(len(events), 1)
-        self.assertEqual(events[0]["aggregate_id"], str(result.order_id))
+        self.assertEqual(events[0]["aggregate_id"], row["order_id"])
         self.assertEqual(events[0]["event_type"], "OrderSubmissionRequested")
 
 
