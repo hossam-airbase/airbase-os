@@ -143,7 +143,7 @@ class AuditedOperatorGrantController:
     @staticmethod
     def _lock_scope(conn, account_id, environment, now):
         values = dict(account_id=account_id, environment=environment, created_at=now)
-        dialect = self.engine.dialect.name
+        dialect = conn.engine.dialect.name
         if dialect == "postgresql":
             conn.execute(pg_insert(account_locks).values(**values).on_conflict_do_nothing())
         elif dialect == "sqlite":
