@@ -76,6 +76,15 @@ class FillBackedReservationSettlement:
                              else "PARTIALLY_FILLED")))
         return True
 
+    def mark_order_terminal(self, order_id) -> bool:
+        """Mark a reservation for reconciliation after broker confirms terminal state."""
+        with self.engine.begin() as conn:
+            result = conn.execute(update(reservations).where(
+                reservations.c.order_id == order_id,
+                reservations.c.status.in_(["SUBMITTING", "PARTIALLY_FILLED"]),
+            ).values(status="SETTLED_PENDING_RECONCILIATION"))
+        return result.rowcount == 1
+
     def confirm_position_reconciled(self, order_id) -> bool:
         """Only call after broker positions include all fills for this order."""
         with self.engine.begin() as conn:
