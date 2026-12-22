@@ -16,23 +16,27 @@ class DispatchReport:
     acknowledged: int
     retried: int
     stale_lease: int
+    dead_lettered: int
 
 
 class OutboxWorker:
     """At-least-once dispatcher; durable broker idempotency closes crash windows."""
 
     def __init__(self, repository, broker, *, lease_seconds: int = 30,
-                 max_backoff_seconds: int = 300,
+                 max_backoff_seconds: int = 300, max_attempts: int = 10,
                  before_ack: Callable[[dict], None] | None = None) -> None:
         self.repository = repository
         self.broker = broker
         self.lease_seconds = lease_seconds
         self.max_backoff_seconds = max_backoff_seconds
+        self.max_attempts = max_attempts
+        if lease_seconds <= 0 or max_backoff_seconds <= 0 or max_attempts <= 0:
+            raise ValueError("Lease, backoff and retry limits must be positive.")
         self.before_ack = before_ack
 
     def run_once(self, limit: int = 20) -> DispatchReport:
         events = self.repository.claim_outbox(limit, self.lease_seconds)
-        acknowledged = retried = stale = 0
+        acknowledged = retried = stale = dead_lettered = 0
         for event in events:
             try:
                 if event["event_type"] != "OrderSubmissionRequested":
@@ -49,7 +53,7 @@ class OutboxWorker:
                     acknowledged += 1
                 else:
                     stale += 1
-            except Exception:
+            except Exception as exc:
                 logger.exception("Outbox dispatch failed", extra={
                     "event_id": event["event_id"],
                     "aggregate_id": event["aggregate_id"],
@@ -57,23 +61,30 @@ class OutboxWorker:
                 })
                 delay = min(2 ** min(int(event["attempts"]), 8),
                             self.max_backoff_seconds)
-                if self.repository.retry_outbox(
-                    event["event_id"], event["lock_token"], delay
-                ):
+                updated, dead = self.repository.retry_outbox(
+                    event["event_id"], event["lock_token"], delay,
+                    repr(exc), self.max_attempts,
+                )
+                if updated and dead:
+                    dead_lettered += 1
+                elif updated:
                     retried += 1
                 else:
                     stale += 1
-        report = DispatchReport(len(events), acknowledged, retried, stale)
+        report = DispatchReport(len(events), acknowledged, retried, stale, dead_lettered)
         if events:
             logger.info("Outbox batch completed", extra={
                 "claimed": report.claimed, "acknowledged": report.acknowledged,
                 "retried": report.retried, "stale_lease": report.stale_lease,
+                "dead_lettered": report.dead_lettered,
             })
         return report
 
     def run_forever(self, stop_event, *, poll_interval: float = 1.0,
                     batch_size: int = 20) -> None:
         """Supervised polling loop; stop_event is set by SIGINT/SIGTERM handler."""
+        if poll_interval <= 0 or batch_size <= 0:
+            raise ValueError("Poll interval and batch size must be positive.")
         while not stop_event.is_set():
             report = self.run_once(batch_size)
             if report.claimed == 0:
