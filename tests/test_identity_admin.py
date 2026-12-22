@@ -88,7 +88,9 @@ class IdentityGrantAdministrationTests(unittest.TestCase):
                 reason="attempt",
             )
         with self.engine.connect() as conn:
-            self.assertEqual(conn.execute(select(operator_grants)).all(), [])
+            remaining = conn.execute(select(operator_grants)).mappings().all()
+            self.assertEqual(len(remaining), 2)  # pre-existing admin grants only
+            self.assertTrue(all(row["subject"] == "admin-1" for row in remaining))
             self.assertEqual(conn.execute(select(audit_events)).all(), [])
 
     def test_grant_scope_cannot_cross_environment(self):
