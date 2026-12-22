@@ -115,3 +115,74 @@ def test_empty_token_or_scope_denies():
         authorizer.authorize("", "risk.kill_switch.activate", "demo-1", "DEMO")
     with pytest.raises(SafetyAuthorizationError):
         authorizer.authorize("token", "risk.kill_switch.activate", "", "DEMO")
+
+
+def test_firebase_admin_verifier_enables_revocation_check(monkeypatch):
+    import sys
+    import time
+    from types import ModuleType, SimpleNamespace
+    from airbase.firebase_authorizer import FirebaseAdminTokenVerifier
+
+    now = int(time.time())
+    claims = {
+        "iss": ISSUER,
+        "aud": "airbase-dev",
+        "sub": SUBJECT,
+        "uid": SUBJECT,
+        "auth_time": now - 60,
+        "iat": now - 60,
+        "exp": now + 300,
+    }
+    observed = {}
+
+    class FakeAuth:
+        @staticmethod
+        def verify_id_token(token, app=None, check_revoked=False, clock_skew_seconds=0):
+            observed.update(token=token, app=app, check_revoked=check_revoked,
+                            clock_skew_seconds=clock_skew_seconds)
+            return claims
+
+    fake_module = ModuleType("firebase_admin")
+    fake_module.auth = FakeAuth
+    monkeypatch.setitem(sys.modules, "firebase_admin", fake_module)
+    app = object()
+    verifier = FirebaseAdminTokenVerifier(PROJECT, app=app)
+
+    assert verifier.verify("firebase-token")["sub"] == SUBJECT
+    assert observed == {
+        "token": "firebase-token",
+        "app": app,
+        "check_revoked": True,
+        "clock_skew_seconds": 30,
+    }
+
+
+def test_firebase_admin_verifier_rejects_wrong_project(monkeypatch):
+    import sys
+    import time
+    from types import ModuleType
+    from airbase.firebase_authorizer import FirebaseAdminTokenVerifier
+
+    now = int(time.time())
+    claims = {
+        "iss": "https://securetoken.google.com/another-project",
+        "aud": "another-project",
+        "sub": SUBJECT,
+        "uid": SUBJECT,
+        "auth_time": now - 60,
+        "iat": now - 60,
+        "exp": now + 300,
+    }
+
+    class FakeAuth:
+        @staticmethod
+        def verify_id_token(token, app=None, check_revoked=False, clock_skew_seconds=0):
+            return claims
+
+    fake_module = ModuleType("firebase_admin")
+    fake_module.auth = FakeAuth
+    monkeypatch.setitem(sys.modules, "firebase_admin", fake_module)
+    verifier = FirebaseAdminTokenVerifier(PROJECT)
+
+    with pytest.raises(SafetyAuthorizationError, match="FIREBASE_REQUIRED_CLAIMS_INVALID"):
+        verifier.verify("firebase-token")
