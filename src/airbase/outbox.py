@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import logging
-import time
 from typing import Callable
 
 from airbase.domain import OrderStatus
@@ -54,7 +53,11 @@ class OutboxWorker:
                 else:
                     stale += 1
             except Exception:
-                logger.exception("Outbox dispatch failed", extra={\n                    "event_id": event["event_id"],\n                    "aggregate_id": event["aggregate_id"],\n                    "attempt": event["attempts"],\n                })
+                logger.exception("Outbox dispatch failed", extra={
+                    "event_id": event["event_id"],
+                    "aggregate_id": event["aggregate_id"],
+                    "attempt": event["attempts"],
+                })
                 delay = min(2 ** min(int(event["attempts"]), 8),
                             self.max_backoff_seconds)
                 if self.repository.retry_outbox(
@@ -65,7 +68,10 @@ class OutboxWorker:
                     stale += 1
         report = DispatchReport(len(events), acknowledged, retried, stale)
         if events:
-            logger.info("Outbox batch completed", extra={\n                "claimed": report.claimed, "acknowledged": report.acknowledged,\n                "retried": report.retried, "stale_lease": report.stale_lease,\n            })
+            logger.info("Outbox batch completed", extra={
+                "claimed": report.claimed, "acknowledged": report.acknowledged,
+                "retried": report.retried, "stale_lease": report.stale_lease,
+            })
         return report
 
     def run_forever(self, stop_event, *, poll_interval: float = 1.0,
