@@ -33,6 +33,7 @@ orders = Table(
     Column("environment", String(16), nullable=False),
     Column("instrument", String(64), nullable=False),
     Column("direction", String(8), nullable=False),
+    Column("order_kind", String(24), nullable=False, default="ENTRY"),
     Column("quantity", Numeric(28, 12), nullable=False),
     Column("status", String(32), nullable=False),
     Column("broker_order_id", String(128)),
@@ -108,7 +109,7 @@ class OrderRepository:
         now = datetime.now(timezone.utc)
         row = {
             "order_id": order_id, "idempotency_key": str(intent.idempotency_key),
-            "payload_hash": digest, **payload, "status": status,
+            "payload_hash": digest, **payload, "order_kind": "ENTRY", "status": status,
             "broker_order_id": None, "created_at": now, "updated_at": now,
         }
         try:
@@ -162,7 +163,8 @@ class OrderRepository:
             "order_id": payload["order_id"], "idempotency_key": payload["idempotency_key"],
             "payload_hash": digest, "account_id": payload["account_id"],
             "environment": payload["environment"], "instrument": payload["instrument"],
-            "direction": payload["direction"], "quantity": request.quantity,
+            "direction": payload["direction"], "order_kind": "PROTECTIVE_EXIT",
+            "quantity": request.quantity,
             "status": "PROTECTIVE_EXIT_PENDING", "broker_order_id": None,
             "created_at": now, "updated_at": now,
         }
