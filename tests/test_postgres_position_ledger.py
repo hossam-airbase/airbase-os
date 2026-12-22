@@ -21,6 +21,7 @@ class PostgreSQLPositionLedgerTests(unittest.TestCase):
                 "0001_tdp001_phase2_postgresql.sql",
                 "0002_tdp001_durable_simulator.sql",
                 "0003_tdp003_position_ledger.sql",
+                "0004_tdp003_fill_corrections.sql",
             ):
                 connection.execute((migration_dir / name).read_text(), prepare=False)
 
@@ -79,6 +80,32 @@ class PostgreSQLPositionLedgerTests(unittest.TestCase):
         self.assertEqual(position.net_quantity, Decimal("0.4"))
         self.assertEqual(position.average_entry_price, Decimal("1.25"))
 
+
+
+    def test_postgres_fill_correction_is_immutable_and_replayable(self):
+        from sqlalchemy import text
+        from airbase.position_ledger import FillCorrectionInput
+        self.ledger.record_fill(self.fill("F-PG-CORR", "1", "1.1"))
+        correction = FillCorrectionInput(
+            account_id=self.account, environment="DEMO", instrument="EURUSD",
+            original_broker_fill_id="F-PG-CORR", broker_correction_id="C-PG-1",
+            action="REPLACE", reason="Broker correction",
+            replacement_direction="BUY", replacement_quantity=Decimal("0.5"),
+            replacement_price=Decimal("1.2"),
+            replacement_commission=Decimal("0.01"),
+        )
+        self.assertTrue(self.ledger.record_fill_correction(correction))
+        position = self.ledger.get_position(
+            self.account, "DEMO", "EURUSD", Decimal("1.3")
+        )
+        self.assertEqual(position.net_quantity, Decimal("0.5"))
+        self.assertEqual(position.average_entry_price, Decimal("1.2"))
+        with self.assertRaises(Exception):
+            with self.orders.engine.begin() as conn:
+                conn.execute(text(
+                    "UPDATE fill_corrections SET reason = 'tampered' "
+                    "WHERE account_id = :account AND broker_correction_id = 'C-PG-1'"
+                ), {"account": self.account})
 
     def test_postgres_rejects_mutation_of_immutable_fill_facts(self):
         from sqlalchemy import text
