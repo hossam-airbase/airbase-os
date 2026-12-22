@@ -46,3 +46,84 @@ EmergencyExitPolicy produces reduce-only exit requests from a position projectio
 - Explicit behavior for a broker that cannot enforce reduce-only orders.
 - PostgreSQL concurrency tests for the dispatch lock/fence and settlement transitions.
 - Capital.com order, position, price, fill and reduce-only semantics: VERIFY_AGAINST_BROKER_SPEC.
+
+
+## Authenticated safety mutations and immutable audit
+
+The legacy direct DurableRiskStore.set_kill_switch mutation entry point is disabled.
+Kill-switch changes must use AuditedSafetyController with an injected
+SafetyAuthorizer. The authorizer is the trust boundary and must validate the
+identity provider's signed credential/session, issuer, audience, expiry,
+revocation and account/environment-scoped permission. Client-supplied operator
+IDs are never accepted as proof of identity.
+
+Each activation/deactivation and its audit record commit in the same database
+transaction under the account lock. The append-only audit event records action,
+scope, reason, verified subject/issuer/session, timestamp, sequence, previous
+hash and SHA-256 event hash. A database trigger rejects UPDATE/DELETE. The
+chain verifier checks sequence continuity, linkage and event hashes.
+
+The repository currently supplies the authorizer contract and test adapters,
+not a production identity-provider implementation. Production deployment must
+bind the platform's authenticated session middleware and restrict the database
+role so it cannot alter or truncate audit records. A database superuser can
+always defeat application-level append-only controls; the trigger and hash
+chain are tamper-evident controls, not a substitute for privilege separation
+or external audit export.
+
+## Broker-authoritative reconciliation contract
+
+BrokerTruthReconciler accepts only a fresh, timezone-aware, scope-matched
+snapshot whose orders, fills and positions are explicitly marked complete.
+The adapter must normalize broker-native order states and client-order
+references, and supply fill notional in account currency. Quantity multiplied
+by price is not assumed to be account-currency notional (contract multipliers,
+FX conversion and quote currencies differ).
+
+All snapshot records are prevalidated before local mutation. Fill ingestion is
+idempotent and replayed into reservation settlement independently of ledger
+insert status, closing the cross-store crash window. A terminal order with no
+fills releases its reservation only when the complete broker fill snapshot
+confirms zero fills. Filled orders move to settlement-pending and are consumed
+only after the broker position snapshot matches the local position projection.
+Position drift, incomplete/stale snapshots, missing fill references and
+over-reservation exceptions retain the exposure hold.
+
+Actual cumulative fill notional above the approved reservation enters
+SETTLEMENT_EXCEPTION; it remains in account headroom and requires explicit
+risk/operator resolution. It is never automatically consumed or released.
+
+The adapter must provide a coherent broker snapshot (or a broker-supported
+cursor/snapshot boundary). This contract is not yet a Capital.com adapter.
+Broker pagination, fill correction semantics, order status mapping, account
+currency, contract size and snapshot consistency remain
+VERIFY_AGAINST_BROKER_SPEC.
+
+## Emergency-exit execution path
+
+EmergencyExitExecutor creates a durable ProtectiveExitRequested outbox
+event; it does not call the broker. Immediately before dispatch,
+EmergencyExitDispatchGuard rechecks broker connectivity, matched position
+reconciliation, quote freshness, account/instrument scope, position version,
+position quantity, direction and reduce-only semantics.
+
+The outbox worker treats protective exits as a separate event class. Entry
+kill-switch and new-entry authorization gates do not suppress protective exits.
+A stale position/version or invalid reduce-only request is marked
+PROTECTIVE_EXIT_BLOCKED and requires a fresh intent; transient broker,
+reconciliation or quote failures remain retryable. The simulated broker rejects
+an exit whose direction or quantity could increase/reverse exposure.
+
+This validates the internal DEMO/simulator path only. A real broker adapter must
+prove broker-native reduce-only/close-position behavior, including partial fills,
+hedging/netting mode, market closure, price gaps, rejected exits and ambiguous
+acknowledgements. If the broker cannot guarantee reduce-only semantics, Airbase
+must use an adapter-specific close-position primitive or remain EXIT_ONLY and
+require operator intervention. A submitted exit is not a closed position;
+broker fill and position reconciliation remain authoritative.
+
+## New migrations
+
+- 0008: authenticated safety audit history with database-level UPDATE/DELETE guard.
+- Migration 0006 widens reservation status storage to support long settlement
+  states and includes SETTLEMENT_EXCEPTION.
