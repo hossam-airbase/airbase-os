@@ -20,7 +20,9 @@ export function WorkspaceShell({ user, onSignOut }: { user: User; onSignOut: () 
         <div className="sidebar-brand"><span className="brand-mark">A</span><span className="wordmark">AIRBASE<span>OS</span></span></div>
         <div className="workspace-label">WORKSPACE <span>DEV</span></div>
         <nav aria-label="Primary navigation">
-          {navItems.map(([label, icon, active]) => <a key={label} className={active ? "nav-item active" : "nav-item"} href={active ? "#" : "#"} aria-current={active ? "page" : undefined} onClick={e => e.preventDefault()}><span className="nav-icon" aria-hidden="true">{icon}</span>{label}{!active && label !== "Overview" && <span className="nav-soon">SOON</span>}</a>)}
+          {navItems.map(([label, icon, active]) => active
+            ? <a key={label} className="nav-item active" href="/" aria-current="page"><span className="nav-icon" aria-hidden="true">{icon}</span>{label}</a>
+            : <button key={label} className="nav-item" type="button" disabled><span className="nav-icon" aria-hidden="true">{icon}</span>{label}<span className="nav-soon">SOON</span></button>)}
         </nav>
         <div className="sidebar-bottom"><div className="environment-chip"><span className="status-dot amber" />DEVELOPMENT MODE</div><button className="sidebar-signout" onClick={() => void onSignOut()}>↪ Sign out</button></div>
       </aside>
