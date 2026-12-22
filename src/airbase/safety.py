@@ -130,7 +130,8 @@ class DurableRiskStore:
                     reservations.c.account_id==account_id,
                     reservations.c.environment==environment,
                     reservations.c.idempotency_key==key,
-                    reservations.c.status=="ACTIVE").values(status="SUBMITTING"))
+                    reservations.c.status=="ACTIVE").values(
+                        status="SUBMITTING", order_id=payload["order_id"]))
             return "BLOCKED" if active else "AUTHORIZED"
 
     def release_reservation_for_order(self, account_id, environment, idempotency_key):
