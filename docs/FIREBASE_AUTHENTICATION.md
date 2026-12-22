@@ -1,6 +1,6 @@
 # Firebase Authentication — initial identity provider
 
-**Status:** adapter and authorization persistence implemented; Firebase project provisioning and API middleware wiring remain deployment work.
+**Status:** Firebase adapter, ASGI API authentication middleware, audited operator-grant administration, and one-time first-admin bootstrap implemented. Firebase project provisioning and real-provider acceptance remain deployment work.
 
 ## Decision
 
@@ -70,8 +70,9 @@ Grant writes must be exposed only through a separately authenticated administrat
 - Create separate Firebase dev/test/prod projects.
 - Verify real Google and email/password sign-in from the frontend.
 - Exercise token expiry, revoked refresh-token/session, disabled user and project/audience mismatch.
-- Wire API middleware to FirebaseSafetyAuthorizer; no endpoint may construct AuthenticatedOperator from request JSON.
-- Provision grant administration and DB role separation.
+- Mount AirbaseAuthenticationMiddleware on every protected account route with an explicit server-side route-policy resolver.
+- Run FirstAdminBootstrap once from a protected deployment command; never expose it as an HTTP endpoint.
+- Provision grant administration and DB role separation; verify audit rows cannot be updated, deleted or truncated.
 - Validate security rules, CORS, CSRF, session lifecycle and account recovery.
 - Keep live trading disabled until the separate broker, risk and operational gates pass.
 
@@ -86,3 +87,10 @@ Remain on Spark and do not attach a billing account for the initial identity pro
 - Firebase Authentication overview and Identity Platform distinction: https://firebase.google.com/docs/auth/
 - Verify Firebase ID tokens on a backend: https://firebase.google.com/docs/auth/admin/verify-id-tokens
 - Detect revoked Firebase sessions: https://firebase.google.com/docs/auth/admin/manage-sessions
+
+
+## API middleware and audited operator grants
+
+See [API_AUTHORIZATION.md](API_AUTHORIZATION.md). The framework-neutral ASGI middleware validates protected API requests using FirebaseSafetyAuthorizer and exact server-side grants. Grant creation/revocation is account- and environment-scoped, permission-checked, and transactionally coupled to immutable hash-chained audit events.
+
+The first owner is established by a one-time deployment-only bootstrap. It requires a verified Firebase ID token and a separately supplied high-entropy bootstrap secret. It cannot be invoked through the public API and grants no trading or LIVE entry authority.
