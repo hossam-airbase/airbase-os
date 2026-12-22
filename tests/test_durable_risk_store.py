@@ -5,22 +5,43 @@ from uuid import uuid4
 from sqlalchemy import create_engine, update
 from sqlalchemy.pool import StaticPool
 from airbase.safety import DurableRiskStore, ReservationLimitExceeded, reservations
+from airbase.safety_audit import AuditedSafetyController, AuthenticatedOperator, SafetyAuthorizationError
 
 class DurableRiskStoreTests(unittest.TestCase):
     def setUp(self):
         self.engine=create_engine("sqlite+pysqlite:///:memory:",future=True,
             connect_args={"check_same_thread":False},poolclass=StaticPool)
         self.store=DurableRiskStore(self.engine)
+        class TestAuthorizer:
+            def authorize(self, credential, permission, account_id, environment):
+                if credential != "valid-session":
+                    raise PermissionError("invalid session")
+                return AuthenticatedOperator("operator-7", "test-issuer", "session-1")
+        self.audit = AuditedSafetyController(self.engine, TestAuthorizer())
 
     def tearDown(self):
         self.engine.dispose()
 
     def test_kill_switch_persists_across_store_instances(self):
-        self.store.set_kill_switch("acct","DEMO",True,"operator stop","operator-7")
+        self.audit.set_kill_switch("acct","DEMO",True,"operator stop","valid-session")
         restarted=DurableRiskStore(self.engine)
         self.assertTrue(restarted.kill_switch_active("acct","DEMO"))
-        restarted.set_kill_switch("acct","DEMO",False,"resume after review","operator-7")
+        self.audit.set_kill_switch("acct","DEMO",False,"resume after review","valid-session")
         self.assertFalse(self.store.kill_switch_active("acct","DEMO"))
+
+    def test_safety_mutation_requires_verified_session_and_audit_chain_is_valid(self):
+        with self.assertRaises(PermissionError):
+            self.audit.set_kill_switch("acct", "DEMO", True, "bad credential", "forged")
+        self.audit.set_kill_switch("acct", "DEMO", True, "activate", "valid-session")
+        self.audit.set_kill_switch("acct", "DEMO", False, "deactivate", "valid-session")
+        self.assertTrue(self.audit.verify_chain("acct", "DEMO"))
+        with self.engine.begin() as conn:
+            with self.assertRaises(Exception):
+                conn.exec_driver_sql("DELETE FROM risk_safety_audit_events")
+
+    def test_legacy_kill_switch_mutation_is_disabled(self):
+        with self.assertRaises(SafetyAuthorizationError):
+            self.store.set_kill_switch("acct", "DEMO", True, "reason", "operator")
 
     def test_reservation_idempotency_and_release(self):
         key=str(uuid4())
@@ -33,7 +54,7 @@ class DurableRiskStoreTests(unittest.TestCase):
         self.assertFalse(self.store.release_reservation(first))
 
     def test_dispatch_fence_blocks_after_kill_switch(self):
-        self.store.set_kill_switch("acct", "DEMO", True, "emergency stop", "operator")
+        self.audit.set_kill_switch("acct", "DEMO", True, "emergency stop", "valid-session")
         decision = self.store.authorize_dispatch({
             "account_id": "acct", "environment": "DEMO",
             "idempotency_key": str(uuid4()),
