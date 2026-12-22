@@ -1,5 +1,6 @@
 """Durable simulated broker; deliberately has no real-broker transport."""
 from dataclasses import dataclass
+from decimal import Decimal
 from uuid import uuid4
 from datetime import datetime, timezone
 
@@ -53,6 +54,17 @@ class SimulatedBroker:
             if found is None:
                 raise
             return found
+
+    def submit_reduce_only_exit(self, event: dict) -> BrokerAcknowledgement:
+        """Simulator contract for exits; reject any order that can add/reverse exposure."""
+        if event.get("reduce_only") is not True:
+            raise PermissionError("SIMULATOR_EXIT_REQUIRES_REDUCE_ONLY")
+        net = Decimal(str(event["position_quantity"]))
+        quantity = Decimal(str(event["quantity"]))
+        expected = "SELL" if net > 0 else "BUY" if net < 0 else None
+        if expected is None or event["direction"] != expected or quantity <= 0 or quantity > abs(net):
+            raise PermissionError("SIMULATOR_EXIT_WOULD_INCREASE_OR_REVERSE_EXPOSURE")
+        return self.submit_event(event)
 
     def find_by_client_order_id(self, client_order_id: str) -> BrokerAcknowledgement | None:
         with self.engine.connect() as conn:
