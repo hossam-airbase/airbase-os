@@ -39,7 +39,7 @@ Install the optional integration dependency:
 pip install -e ".[firebase]"
 ```
 
-Use the official Firebase client SDK in the frontend to sign in, then send the resulting short-lived Firebase ID token to the Airbase API over TLS. The backend verifies it with Firebase Admin. Do not trust decoded-but-unverified JWT payloads.
+Use the official Firebase client SDK in the frontend to sign in, then send the resulting short-lived Firebase ID token to the same-origin `/api/*` proxy. Next.js forwards it server-side to `AIRBASE_API_ORIGIN` over HTTPS. The backend verifies it with Firebase Admin. The initial `/api/v1/identity/me` endpoint proves identity only and returns no account grant. Do not trust decoded-but-unverified JWT payloads.
 
 ## Server-side grants
 
