@@ -1,4 +1,5 @@
 import unittest
+from dataclasses import replace
 from datetime import datetime, timezone
 from decimal import Decimal
 from uuid import uuid4
@@ -108,6 +109,18 @@ class BrokerTruthReconciliationTests(unittest.TestCase):
             status = conn.execute(select(reservations.c.status).where(
                 reservations.c.reservation_id == self.reservation_id)).scalar_one()
         self.assertEqual(status, "RELEASED")
+
+    def test_incomplete_broker_snapshot_cannot_release_or_consume_holds(self):
+        truth = replace(self.truth(orders=[{
+            "account_id": self.account, "environment": "DEMO",
+            "client_order_id": self.order_id, "status": "CANCELLED",
+        }]), fills_complete=False)
+        with self.assertRaisesRegex(ValueError, "incomplete"):
+            self.reconciler(truth).reconcile_account(self.account, "DEMO")
+        with self.engine.connect() as conn:
+            status = conn.execute(select(reservations.c.status).where(
+                reservations.c.reservation_id == self.reservation_id)).scalar_one()
+        self.assertEqual(status, "ACTIVE")
 
     def test_scope_mismatch_rejected_before_mutation(self):
         truth = self.truth()
