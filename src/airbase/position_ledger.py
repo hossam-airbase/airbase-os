@@ -420,7 +420,17 @@ class PositionLedgerRepository:
                 )
             return True
         except IntegrityError:
-            return False
+            # Treat only an already-recorded broker correction reference as a
+            # duplicate delivery. Do not disguise FK/check/schema defects.
+            with self.engine.connect() as conn:
+                existing = conn.execute(select(fill_corrections.c.correction_id).where(and_(
+                    fill_corrections.c.account_id == correction.account_id,
+                    fill_corrections.c.environment == correction.environment,
+                    fill_corrections.c.broker_correction_id == correction.broker_correction_id,
+                ))).first()
+            if existing is not None:
+                return False
+            raise
 
     def _rebuild_position_projection(self, conn, account_id: str,
                                      environment: str, instrument: str,
