@@ -6,6 +6,7 @@ Next.js App Router frontend for Airbase OS identity entry and the first operatio
 
 - Next.js 16.5.3 (Active LTS), React 19.2, TypeScript 5.9.
 - Firebase JavaScript SDK 13.5.1 modular API.
+- Node.js 24.12 or newer (required by the selected Firebase SDK release).
 - CSS design tokens and semantic components; no UI framework lock-in.
 
 Versions are pinned to stable releases current at implementation time. Keep production deployments on supported LTS/security releases.
