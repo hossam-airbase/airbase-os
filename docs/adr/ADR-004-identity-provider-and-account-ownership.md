@@ -89,7 +89,7 @@ Airbase models broker connections independently from identity-provider users:
 
 ## Production rollout gates
 
-- Provision separate Firebase dev/test/prod projects.
+- Development Firebase project and Web App are provisioned. Create separate test and production projects before using those environments.
 - Configure Google and email/password providers; disable SMS.
 - Initialize Admin SDK using workload identity/Application Default Credentials where possible.
 - Integrate API middleware and server-side grants.
