@@ -78,3 +78,11 @@ Grant writes must be exposed only through a separately authenticated administrat
 ## Cost controls
 
 Remain on Spark and do not attach a billing account for the initial identity proof of concept. Phone/SMS is excluded because it can incur per-message charges. Revisit pricing only when a required feature or usage ceiling makes it necessary; never silently upgrade the project.
+
+
+## Official references
+
+- Firebase pricing and Spark/Blaze plans: https://firebase.google.com/pricing
+- Firebase Authentication overview and Identity Platform distinction: https://firebase.google.com/docs/auth/
+- Verify Firebase ID tokens on a backend: https://firebase.google.com/docs/auth/admin/verify-id-tokens
+- Detect revoked Firebase sessions: https://firebase.google.com/docs/auth/admin/manage-sessions
