@@ -159,10 +159,10 @@ class FirebaseSafetyAuthorizer(SafetyAuthorizer):
             raise SafetyAuthorizationError("SAFETY_AUTHORIZATION_SCOPE_REQUIRED")
         try:
             claims = self.token_verifier.verify(credential)
-        except SafetyAuthorizationError:
+        except (SafetyAuthorizationError, FirebaseVerificationUnavailable):
             raise
         except Exception as exc:
-            raise SafetyAuthorizationError("FIREBASE_TOKEN_VERIFICATION_UNAVAILABLE") from exc
+            raise FirebaseVerificationUnavailable("FIREBASE_TOKEN_VERIFICATION_UNAVAILABLE") from exc
 
         subject = claims.get("sub")
         issuer = claims.get("iss")
