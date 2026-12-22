@@ -63,6 +63,8 @@ fill_corrections = Table(
     Column("recorded_at", DateTime(timezone=True), nullable=False),
     UniqueConstraint("account_id", "environment", "broker_correction_id",
                      name="uq_fill_correction_reference"),
+    UniqueConstraint("account_id", "environment", "original_broker_fill_id",
+                     name="uq_fill_single_effective_correction"),
 )
 
 position_events = Table(
