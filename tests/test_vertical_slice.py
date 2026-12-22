@@ -128,8 +128,13 @@ class VerticalSliceTests(unittest.TestCase):
         from airbase.database import outbox
         with self.repository.engine.begin() as conn:
             conn.execute(update(outbox).values(
-                locked_until=datetime.now(timezone.utc) - timedelta(seconds=1)
+                locked_until=datetime.now(timezone.utc) - timedelta(seconds=1),
+                available_at=datetime.now(timezone.utc) - timedelta(seconds=1),
             ))
+        self.repository.close()
+        self.repository = OrderRepository(self.db_url)
+        self.broker = SimulatedBroker(self.repository)
+        self.worker = OutboxWorker(self.repository, self.broker)
         report = self.worker.run_once()
         self.assertEqual(report.acknowledged, 1)
         self.assertEqual(self.broker.list_orders(), broker_orders_before)
