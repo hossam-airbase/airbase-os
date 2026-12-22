@@ -15,6 +15,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from airbase.safety import reservations
+from airbase.position_ledger import reconciliation_runs
 
 metadata = MetaData()
 settlements = Table(
@@ -73,7 +74,9 @@ class FillBackedReservationSettlement:
             cumulative = conn.execute(select(func.coalesce(
                 func.sum(settlements.c.fill_notional), 0
             )).where(settlements.c.order_id == order_id)).scalar_one()
-            if Decimal(str(cumulative)) > Decimal(str(hold["notional"])):
+            if (Decimal(str(cumulative)) > Decimal(str(hold["notional"]))
+                    or hold["status"] in ("RELEASED", "CONSUMED", "EXPIRED",
+                                          "SETTLEMENT_EXCEPTION")):
                 next_status = "SETTLEMENT_EXCEPTION"
             else:
                 next_status = ("SETTLED_PENDING_RECONCILIATION" if order_terminal
@@ -97,13 +100,21 @@ class FillBackedReservationSettlement:
             ).values(status="SETTLED_PENDING_RECONCILIATION"))
         return result.rowcount == 1
 
-    def confirm_position_reconciled(self, order_id) -> bool:
-        """Only call after broker positions include all fills for this order."""
+    def confirm_position_reconciled(self, order_id, reconciliation_run_id) -> bool:
+        """Consume only against a persisted MATCHED broker-position reconciliation run."""
         with self.engine.begin() as conn:
             hold = conn.execute(select(reservations).where(
                 reservations.c.order_id == order_id
             ).with_for_update()).mappings().first()
             if hold is None or hold["status"] != "SETTLED_PENDING_RECONCILIATION":
+                return False
+            matched_run = conn.execute(select(reconciliation_runs.c.run_id).where(
+                reconciliation_runs.c.run_id == reconciliation_run_id,
+                reconciliation_runs.c.account_id == hold["account_id"],
+                reconciliation_runs.c.environment == hold["environment"],
+                reconciliation_runs.c.status == "MATCHED",
+            )).first()
+            if matched_run is None:
                 return False
             has_fill = conn.execute(select(settlements.c.settlement_id).where(
                 settlements.c.order_id == order_id).limit(1)).first()
