@@ -112,13 +112,15 @@ class VerticalSliceTests(unittest.TestCase):
     def test_crash_after_simulator_commit_replays_same_broker_order(self):
         self.activate()
         result = self.oms.submit(self.make_intent())
+        class SimulatedProcessCrash(BaseException):
+            pass
         def crash(_event):
-            raise RuntimeError("process died after broker commit")
+            raise SimulatedProcessCrash("worker process terminated after broker commit")
         crashed_worker = OutboxWorker(
             self.repository, self.broker, before_ack=crash
         )
-        report = crashed_worker.run_once()
-        self.assertEqual(report.retried, 1)
+        with self.assertRaises(SimulatedProcessCrash):
+            crashed_worker.run_once()
         broker_orders_before = self.broker.list_orders()
         self.assertEqual(len(broker_orders_before), 1)
 
@@ -129,7 +131,6 @@ class VerticalSliceTests(unittest.TestCase):
         with self.repository.engine.begin() as conn:
             conn.execute(update(outbox).values(
                 locked_until=datetime.now(timezone.utc) - timedelta(seconds=1),
-                available_at=datetime.now(timezone.utc) - timedelta(seconds=1),
             ))
         self.repository.close()
         self.repository = OrderRepository(self.db_url)
