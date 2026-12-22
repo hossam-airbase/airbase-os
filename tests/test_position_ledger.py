@@ -4,8 +4,10 @@ from decimal import Decimal
 from pathlib import Path
 
 from airbase.database import OrderRepository
+from sqlalchemy import select
 from airbase.position_ledger import (
-    AccountExposureReconciler, FillInput, ManagementState,
+    fills,
+    AccountExposureReconciler, FillCorrectionInput, FillInput, ManagementState,
     PositionLedgerRepository, PositionManager,
 )
 
@@ -75,6 +77,59 @@ class PositionLedgerTests(unittest.TestCase):
             self.account, "DEMO", "EURUSD", Decimal("100")
         )
         self.assertEqual(p.financing_total, Decimal("-1.25"))
+
+
+    def test_void_correction_rebuilds_projection_without_mutating_original_fill(self):
+        self.ledger.record_fill(self.fill("F-VOID", "BUY", "1", "100", "0.5"))
+        self.ledger.record_fill(self.fill("F-KEEP", "BUY", "0.5", "110", "0.25"))
+        self.assertTrue(self.ledger.record_fill_correction(FillCorrectionInput(
+            account_id=self.account, environment="DEMO", instrument="EURUSD",
+            original_broker_fill_id="F-VOID", broker_correction_id="C-VOID-1",
+            action="VOID", reason="Broker confirmed execution cancellation",
+        )))
+        position = self.ledger.get_position(
+            self.account, "DEMO", "EURUSD", Decimal("120")
+        )
+        self.assertEqual(position.net_quantity, Decimal("0.5"))
+        self.assertEqual(position.average_entry_price, Decimal("110"))
+        self.assertEqual(position.fees_total, Decimal("0.25"))
+        with self.orders.engine.connect() as conn:
+            original = conn.execute(
+                select(fills).where(fills.c.broker_fill_id == "F-VOID")
+            ).mappings().one()
+        self.assertEqual(original["quantity"], Decimal("1.000000000000"))
+
+    def test_replace_correction_replays_fills_and_financing(self):
+        self.ledger.record_fill(self.fill("F-REPLACE", "BUY", "1", "100", "1"))
+        self.ledger.record_financing(
+            self.account, "DEMO", "EURUSD", Decimal("-2"),
+            "finance:correction-replay",
+        )
+        self.assertTrue(self.ledger.record_fill_correction(FillCorrectionInput(
+            account_id=self.account, environment="DEMO", instrument="EURUSD",
+            original_broker_fill_id="F-REPLACE", broker_correction_id="C-REPLACE-1",
+            action="REPLACE", reason="Broker corrected execution details",
+            replacement_direction="SELL", replacement_quantity=Decimal("0.4"),
+            replacement_price=Decimal("105"), replacement_commission=Decimal("0.2"),
+        )))
+        position = self.ledger.get_position(
+            self.account, "DEMO", "EURUSD", Decimal("100")
+        )
+        self.assertEqual(position.net_quantity, Decimal("-0.4"))
+        self.assertEqual(position.average_entry_price, Decimal("105"))
+        self.assertEqual(position.realized_pnl, Decimal("0"))
+        self.assertEqual(position.fees_total, Decimal("0.2"))
+        self.assertEqual(position.financing_total, Decimal("-2"))
+
+    def test_duplicate_correction_delivery_is_idempotent(self):
+        self.ledger.record_fill(self.fill("F-CORR-DUP", "BUY", "1", "100"))
+        correction = FillCorrectionInput(
+            account_id=self.account, environment="DEMO", instrument="EURUSD",
+            original_broker_fill_id="F-CORR-DUP", broker_correction_id="C-DUP",
+            action="VOID", reason="Duplicate correction delivery",
+        )
+        self.assertTrue(self.ledger.record_fill_correction(correction))
+        self.assertFalse(self.ledger.record_fill_correction(correction))
 
     def test_account_snapshot_is_persisted(self):
         snapshot = self.ledger.record_account_snapshot(
