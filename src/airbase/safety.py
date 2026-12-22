@@ -37,6 +37,7 @@ reservations = Table("risk_exposure_reservations", metadata,
     Column("status", String(16), nullable=False),
     Column("expires_at", DateTime(timezone=True), nullable=False),
     Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("order_id", Uuid(as_uuid=False)),
     UniqueConstraint("account_id","environment","idempotency_key",name="uq_risk_reservation_idempotency"))
 
 class ReservationLimitExceeded(RuntimeError):
@@ -133,6 +134,13 @@ class DurableRiskStore:
                 reservations.c.environment==environment,
                 reservations.c.idempotency_key==idempotency_key,
                 reservations.c.status=="ACTIVE").values(status="RELEASED"))
+        return result.rowcount==1
+
+    def associate_order(self, reservation_id, order_id):
+        with self.engine.begin() as conn:
+            result=conn.execute(update(reservations).where(
+                reservations.c.reservation_id==reservation_id,
+                reservations.c.status=="ACTIVE").values(order_id=order_id))
         return result.rowcount==1
 
     def kill_switch_active(self, account_id, environment):
