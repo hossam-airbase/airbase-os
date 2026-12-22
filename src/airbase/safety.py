@@ -34,6 +34,12 @@ reservations = Table("risk_exposure_reservations", metadata,
 class ReservationLimitExceeded(RuntimeError):
     pass
 
+def _as_utc(value):
+    """Normalize DB-returned timestamps; SQLite drops timezone metadata."""
+    if value is None:
+        return None
+    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+
 class DurableRiskStore:
     def __init__(self, engine):
         self.engine=engine
@@ -97,7 +103,7 @@ class DurableRiskStore:
             if prior:
                 if Decimal(prior["notional"])!=notional or prior["instrument"]!=instrument:
                     raise ValueError("Reservation idempotency key payload conflict.")
-                if prior["status"]=="ACTIVE" and prior["expires_at"]>now:
+                if prior["status"]=="ACTIVE" and _as_utc(prior["expires_at"])>now:
                     return prior["reservation_id"]
                 raise ReservationLimitExceeded("Prior reservation is no longer active.")
             conn.execute(update(reservations).where(
