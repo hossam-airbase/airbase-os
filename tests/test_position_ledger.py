@@ -98,6 +98,27 @@ class PositionLedgerTests(unittest.TestCase):
             ManagementState.EXIT_ONLY,
         )
 
+
+    def test_stale_broker_snapshot_is_rejected(self):
+        from datetime import datetime, timedelta, timezone
+        reconciler = AccountExposureReconciler(self.ledger)
+        now = datetime.now(timezone.utc)
+        reconciler.reconcile(
+            self.account, "DEMO", [], captured_at=now
+        )
+        with self.assertRaises(ValueError):
+            reconciler.reconcile(
+                self.account, "DEMO", [], captured_at=now - timedelta(seconds=1)
+            )
+
+    def test_empty_broker_snapshot_detects_local_only_position(self):
+        self.ledger.record_fill(self.fill("F-LOCAL", "BUY", "0.3", "1.1"))
+        result = AccountExposureReconciler(self.ledger).reconcile(
+            self.account, "DEMO", []
+        )
+        self.assertEqual(result.status, "DRIFT")
+        self.assertEqual(result.discrepancy_count, 1)
+
     def test_matched_reconciliation_keeps_management_active_after_entry_expiry(self):
         self.ledger.record_fill(self.fill("F-MATCH", "BUY", "1", "1.1"))
         result = AccountExposureReconciler(self.ledger).reconcile(
