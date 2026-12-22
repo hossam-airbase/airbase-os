@@ -217,7 +217,7 @@ class OrderRepository:
             return True
 
     def block_entry_before_dispatch(self, event_id: str, lock_token: str,
-                                    order_id: str, reason: str) -> bool:
+                                    order_id: str, reason: str, status: str = "SUBMISSION_BLOCKED") -> bool:
         """Atomically block an unsent entry after the safety fence rejects it."""
         now = datetime.now(timezone.utc)
         with self.engine.begin() as conn:
