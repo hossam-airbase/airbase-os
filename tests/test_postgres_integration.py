@@ -27,6 +27,7 @@ class PostgreSQLPersistenceTests(unittest.TestCase):
         from airbase.domain import Direction, Environment, TradeIntent
         from airbase.oms import OrderManagementSystem
         from airbase.outbox import OutboxWorker
+        from airbase.reconciliation import BrokerReconciler
         from airbase.risk import RiskGate, RiskPolicy
         from airbase.domain import PlatformState
 
@@ -36,6 +37,7 @@ class PostgreSQLPersistenceTests(unittest.TestCase):
         self.risk = RiskGate(RiskPolicy(max_order_quantity=Decimal("1")))
         self.oms = OrderManagementSystem(self.repository, self.risk, lambda: self.lifecycle_state)
         self.worker = OutboxWorker(self.repository, self.broker)
+        self.reconciler = BrokerReconciler(self.repository, self.broker)
         self.intent_type = TradeIntent
         self.direction = Direction
         self.environment = Environment
@@ -80,8 +82,10 @@ class PostgreSQLPersistenceTests(unittest.TestCase):
         from airbase.database import OrderRepository
         from airbase.broker import SimulatedBroker
         from airbase.outbox import OutboxWorker
+        from airbase.reconciliation import BrokerReconciler
         self.repository = OrderRepository(POSTGRES_URL)
         self.broker = SimulatedBroker(self.repository)
+        self.reconciler = BrokerReconciler(self.repository, self.broker)
         # Expire lease to model worker/process loss before acknowledgement.
         from datetime import datetime, timedelta, timezone
         from sqlalchemy import update
@@ -90,8 +94,8 @@ class PostgreSQLPersistenceTests(unittest.TestCase):
             conn.execute(update(outbox).where(
                 outbox.c.aggregate_id == str(result.order_id)
             ).values(locked_until=datetime.now(timezone.utc) - timedelta(seconds=1)))
-        report = OutboxWorker(self.repository, self.broker).run_once()
-        self.assertEqual(report.acknowledged, 1)
+        report = self.reconciler.run_once()
+        self.assertEqual(report.reconciled, 1)
         self.assertEqual(len(self.broker.list_orders()), 1)
         self.assertEqual(self.repository.get_order(str(result.order_id))["status"], "ACCEPTED")
 
