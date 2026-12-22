@@ -139,6 +139,39 @@ class PostgreSQLPersistenceTests(unittest.TestCase):
             results = list(pool.map(reserve, range(8)))
         self.assertEqual(sum(result is not None for result in results), 1)
 
+    def test_concurrent_protective_exit_dispatch_fence_is_single_authorization(self):
+        from airbase.safety import DurableRiskStore
+        store = DurableRiskStore(self.repository.engine)
+        account = f"PG-PROTECT-{uuid4()}"
+        payload = {
+            "account_id": account, "environment": "DEMO",
+            "idempotency_key": str(uuid4()), "order_id": str(uuid4()),
+        }
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            decisions = list(pool.map(
+                lambda _: store.authorize_protective_dispatch(payload), range(8)))
+        self.assertEqual(decisions.count("AUTHORIZED"), 1)
+        self.assertEqual(decisions.count("UNCERTAIN"), 7)
+
+    def test_postgres_safety_audit_rejects_mutation_and_verifies_hash_chain(self):
+        from sqlalchemy import delete
+        from airbase.safety_audit import (
+            AuditedSafetyController, AuthenticatedOperator, audit_events,
+        )
+        class CIAuth:
+            def authorize(self, credential, permission, account_id, environment):
+                return AuthenticatedOperator("ci-operator", "ci-issuer", "ci-session")
+        account = f"PG-AUDIT-{uuid4()}"
+        audit = AuditedSafetyController(self.repository.engine, CIAuth())
+        audit.set_kill_switch(account, "DEMO", True, "audit immutable test", "ci-credential")
+        self.assertTrue(audit.verify_chain(account, "DEMO"))
+        with self.assertRaises(Exception):
+            with self.repository.engine.begin() as conn:
+                conn.execute(delete(audit_events).where(
+                    audit_events.c.account_id == account,
+                    audit_events.c.environment == "DEMO",
+                ))
+
     def test_restart_replay_and_reconciliation(self):
         account = f"PG-SIM-{uuid4()}"
         result = self.oms.submit(self.intent(account, uuid4()))
