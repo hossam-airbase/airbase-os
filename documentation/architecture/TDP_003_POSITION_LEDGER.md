@@ -18,11 +18,11 @@ Initial implementation on `work/tdp-003-position-ledger`, stacked on the validat
 
 | Table | Purpose | Mutability |
 |---|---|---|
-| `fills` | Broker execution facts, unique by account/environment/broker fill ID | Append-only |
-| `position_events` | Idempotent fill/financing event journal | Append-only |
+| `fills` | Broker execution facts, unique by account/environment/broker fill ID | Append-only; PostgreSQL mutation trigger |
+| `position_events` | Idempotent fill/financing event journal | Append-only; PostgreSQL mutation trigger |
 | `positions` | Average-cost position projection and version | Rebuildable projection |
-| `account_snapshots` | Balance, equity, available funds and margin observations | Append-only |
-| `broker_position_snapshots` | Position snapshots returned by broker | Append-only |
+| `account_snapshots` | Balance, equity, available funds and margin observations | Append-only; PostgreSQL mutation trigger |
+| `broker_position_snapshot_batches` / `broker_position_snapshots` | Complete broker position observations, including an empty/flat account snapshot | Append-only; PostgreSQL mutation triggers |
 | `reconciliation_runs` | Per-account reconciliation outcome | Append-only |
 | `reconciliation_discrepancies` | Local-vs-broker quantity differences | Append-only in this first cut |
 
