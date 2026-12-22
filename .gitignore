@@ -10,3 +10,10 @@ dist/
 build/
 *.egg-info/
 .DS_Store
+
+# Node / Next.js web application
+node_modules/
+.next/
+out/
+.env.local
+.env.*.local
