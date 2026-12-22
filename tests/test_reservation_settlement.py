@@ -6,7 +6,7 @@ from sqlalchemy.pool import StaticPool
 
 from airbase.safety import DurableRiskStore, reservations
 from airbase.reservation_settlement import FillBackedReservationSettlement, settlements
-from airbase.position_ledger import FillInput, PositionLedgerRepository
+from airbase.position_ledger import AccountExposureReconciler, FillInput, PositionLedgerRepository
 
 
 class ReservationSettlementTests(unittest.TestCase):
@@ -35,7 +35,11 @@ class ReservationSettlementTests(unittest.TestCase):
         self.assertTrue(ledger.record_fill(fill))
         self.assertFalse(ledger.record_fill(fill))
         self.assertTrue(self.settlement.mark_order_terminal(self.order_id))
-        self.assertTrue(self.settlement.confirm_position_reconciled(self.order_id))
+        matched = AccountExposureReconciler(ledger).reconcile(
+            "acct", "DEMO", [{"instrument": "EURUSD", "net_quantity": "0.5"}])
+        self.assertEqual(matched.status, "MATCHED")
+        self.assertTrue(self.settlement.confirm_position_reconciled(
+            self.order_id, matched.run_id))
 
     def test_fill_exceeding_reserved_notional_is_quarantined(self):
         self.assertTrue(self.settlement.record_fill(
@@ -60,7 +64,17 @@ class ReservationSettlementTests(unittest.TestCase):
         self.assertTrue(self.settlement.record_fill(
             "acct", "DEMO", self.order_id, "fill-2", Decimal("55"),
             order_terminal=True))
-        self.assertTrue(self.settlement.confirm_position_reconciled(self.order_id))
+        ledger = PositionLedgerRepository(self.engine)
+        for fill_id in ("fill-1", "fill-2"):
+            ledger.record_fill(FillInput(
+                account_id="acct", environment="DEMO", instrument="EURUSD",
+                broker_fill_id=fill_id, direction="BUY", quantity=Decimal("0.5"),
+                price=Decimal("1.2"), order_id=self.order_id,
+            ))
+        matched = AccountExposureReconciler(ledger).reconcile(
+            "acct", "DEMO", [{"instrument": "EURUSD", "net_quantity": "1.0"}])
+        self.assertTrue(self.settlement.confirm_position_reconciled(
+            self.order_id, matched.run_id))
         with self.engine.connect() as conn:
             row = conn.execute(select(reservations).where(
                 reservations.c.reservation_id == self.reservation_id)).mappings().one()
