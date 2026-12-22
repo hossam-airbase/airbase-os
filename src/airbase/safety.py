@@ -13,7 +13,7 @@ dispatch_fences = Table("risk_dispatch_fences", metadata,
     Column("account_id", String(128), primary_key=True),
     Column("environment", String(16), primary_key=True),
     Column("idempotency_key", Uuid(as_uuid=False), primary_key=True),
-    Column("decision", String(16), nullable=False),
+    Column("decision", String(32), nullable=False),
     Column("decided_at", DateTime(timezone=True), nullable=False),
     Column("reason", String(1000), nullable=False))
 account_locks = Table("risk_account_locks", metadata,
