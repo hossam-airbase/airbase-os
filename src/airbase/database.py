@@ -1,7 +1,7 @@
 """Durable order and outbox persistence.
 
-PostgreSQL is the production target. SQLite is supported for deterministic unit tests
-and local development only. No broker/network calls belong inside these transactions.
+PostgreSQL is the production target. SQLite is for deterministic local tests only.
+Broker/network calls must never occur inside these database transactions.
 """
 from __future__ import annotations
 
@@ -10,16 +10,16 @@ import json
 import os
 from datetime import datetime, timezone
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 from sqlalchemy import (
-    JSON, DateTime, Integer, MetaData, Numeric, String, Table, Column, UniqueConstraint, Uuid,
-    create_engine, insert, select, update,
+    JSON, DateTime, Integer, MetaData, Numeric, String, Table, Column,
+    UniqueConstraint, Uuid, create_engine, insert, select, update,
 )
-from sqlalchemy.engine import Engine
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.pool import StaticPool
+from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.pool import StaticPool
 
 metadata = MetaData()
 
@@ -36,8 +36,11 @@ orders = Table(
     Column("status", String(32), nullable=False),
     Column("broker_order_id", String(128)),
     Column("created_at", DateTime(timezone=True), nullable=False),
-    UniqueConstraint("account_id", "environment", "idempotency_key",
-                     name="uq_orders_account_environment_idempotency"),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+    UniqueConstraint(
+        "account_id", "environment", "idempotency_key",
+        name="uq_orders_account_environment_idempotency",
+    ),
 )
 
 outbox = Table(
@@ -45,7 +48,7 @@ outbox = Table(
     Column("event_id", Uuid(as_uuid=False), primary_key=True),
     Column("aggregate_id", Uuid(as_uuid=False), nullable=False),
     Column("event_type", String(128), nullable=False),
-    Column("payload", JSON().with_variant(JSONB, "postgresql"), nullable=False),
+    Column("payload", JSON().with_variant(JSONB(), "postgresql"), nullable=False),
     Column("created_at", DateTime(timezone=True), nullable=False),
     Column("published_at", DateTime(timezone=True)),
     Column("attempts", Integer, nullable=False, default=0),
@@ -68,12 +71,14 @@ class OrderRepository:
     """SQLAlchemy repository with atomic order + outbox insertion."""
 
     def __init__(self, url: str | None = None, engine: Engine | None = None):
+        url = url or os.getenv("AIRBASE_DATABASE_URL", "sqlite+pysqlite:///:memory:")
         if engine is not None:
             self.engine = engine
         elif url in ("sqlite:///:memory:", "sqlite+pysqlite:///:memory:"):
-            self.engine = create_engine(url, future=True, pool_pre_ping=True,
-                                        connect_args={"check_same_thread": False},
-                                        poolclass=StaticPool)
+            self.engine = create_engine(
+                url, future=True, pool_pre_ping=True,
+                connect_args={"check_same_thread": False}, poolclass=StaticPool,
+            )
         else:
             self.engine = create_engine(url, future=True, pool_pre_ping=True)
         metadata.create_all(self.engine)
@@ -91,6 +96,7 @@ class OrderRepository:
             "status": status,
             "broker_order_id": None,
             "created_at": now,
+            "updated_at": now,
         }
         try:
             with self.engine.begin() as conn:
@@ -98,16 +104,18 @@ class OrderRepository:
                 conn.execute(insert(outbox).values(
                     event_id=str(uuid4()), aggregate_id=order_id,
                     event_type="OrderSubmissionRequested",
-                    payload={"order_id": order_id, "client_order_id": order_id,
-                             "idempotency_key": str(intent.idempotency_key), **payload},
+                    payload={
+                        "order_id": order_id, "client_order_id": order_id,
+                        "idempotency_key": str(intent.idempotency_key), **payload,
+                    },
                     created_at=now, published_at=None, attempts=0,
                 ))
             return row, True
         except IntegrityError:
-            # A concurrent writer may have won the unique-key race. Read only after
-            # the failed transaction has rolled back.
-            existing = self.get_by_key(intent.account_id, intent.environment.value,
-                                       str(intent.idempotency_key))
+            # Unique constraint is the concurrency arbiter. Read after rollback.
+            existing = self.get_by_key(
+                intent.account_id, intent.environment.value, str(intent.idempotency_key)
+            )
             if existing is None:
                 raise
             if existing["payload_hash"] != digest:
@@ -135,8 +143,11 @@ class OrderRepository:
     def update_status(self, order_id: str, status: str,
                       broker_order_id: str | None = None) -> None:
         with self.engine.begin() as conn:
-            conn.execute(update(orders).where(orders.c.order_id == order_id).values(
-                status=status, broker_order_id=broker_order_id
+            conn.execute(update(orders).where(
+                orders.c.order_id == order_id
+            ).values(
+                status=status, broker_order_id=broker_order_id,
+                updated_at=datetime.now(timezone.utc),
             ))
 
     def unresolved_orders(self) -> list[dict[str, Any]]:
