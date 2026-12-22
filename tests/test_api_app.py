@@ -145,7 +145,7 @@ class AirbaseApiApplicationTests(unittest.TestCase):
         async def account_app(scope, receive, send):
             observed.update(scope["state"])
             await send({"type": "http.response.start", "status": 200, "headers": []})
-            await send({"type": "http.response.body", "body": b"{\\"ok\\":true}"})
+            await send({"type": "http.response.body", "body": b'{"ok":true}'})
 
         authorizer = FakeAuthorizer()
         app = AirbaseApiApplication(
