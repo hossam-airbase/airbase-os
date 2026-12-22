@@ -61,6 +61,21 @@ class PostgreSQLPersistenceTests(unittest.TestCase):
         self.assertEqual(len(self.repository.pending_outbox()), 1)
         self.assertEqual(self.worker.run_once(limit=5).acknowledged, 1)
 
+    def test_simulated_broker_client_reference_is_concurrency_safe(self):
+        client_id = str(uuid4())
+        payload = {
+            "order_id": client_id, "client_order_id": client_id,
+            "idempotency_key": str(uuid4()), "account_id": f"SIM-{uuid4()}",
+            "environment": "DEMO", "instrument": "EURUSD",
+            "direction": "BUY", "quantity": "0.10",
+        }
+        with ThreadPoolExecutor(max_workers=12) as pool:
+            acknowledgements = list(pool.map(
+                lambda _: self.broker.submit_event(payload), range(12)
+            ))
+        self.assertEqual(len({ack.broker_order_id for ack in acknowledgements}), 1)
+        self.assertEqual(len(self.broker.list_orders()), 1)
+
     def test_workers_claim_distinct_events(self):
         account = f"PG-SIM-{uuid4()}"
         for _ in range(12):
