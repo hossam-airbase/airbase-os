@@ -27,3 +27,7 @@
 - Worker failures release the lease and schedule bounded exponential retry; process termination leaves the lease to expire naturally.
 - The simulated broker persists unique client-order IDs, so a replay after a crash returns the original simulated order.
 - Delivery is at-least-once. No exactly-once guarantee is asserted across a database and an external broker.
+
+
+- Web foundation: Next.js App Router + React + TypeScript in `apps/web`; Firebase client SDK is modular and configured for memory-only auth persistence. Browser identity is not trading authority. A persistent server-managed session cookie requires a separate CSRF/revocation review.
+- Web UX: risk-first workstation hierarchy with explicit disconnected/degraded states, responsive navigation, accessible focus/reduced-motion behavior, and no fabricated account/performance data.
