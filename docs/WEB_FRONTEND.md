@@ -100,6 +100,6 @@ The workspace is a UI foundation, not an operational trading console. Execution 
 - Verify Google and Email/Password sign-in against the provisioned Firebase development project.
 - Test popup cancellation, disabled users, unauthorized domains, provider-disabled errors and account recovery.
 - Implement and test server-side session or short-lived bearer lifecycle.
-- Configure the deployed Next.js server's `AIRBASE_API_ORIGIN` and prove the same-origin proxy.\n- Compose protected account routes with the DB-backed grant authorizer and server-owned route-policy resolver.
+- Deploy the ASGI identity service with Firebase Admin Application Default Credentials and `AIRBASE_FIREBASE_PROJECT_ID`.\n- Configure the deployed Next.js server's `AIRBASE_API_ORIGIN` and prove the same-origin proxy.\n- Compose protected account routes with the DB-backed grant authorizer and server-owned route-policy resolver.
 - Add visual regression, accessibility and browser end-to-end tests.
 - Keep all broker execution disabled until independent risk and broker acceptance gates pass.
