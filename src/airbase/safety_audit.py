@@ -18,7 +18,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
-from airbase.safety import account_locks, kill_switches
+from airbase.safety import account_locks, kill_switches, metadata as safety_metadata
 
 
 @dataclass(frozen=True)
@@ -61,12 +61,19 @@ audit_events = Table(
 )
 
 
+def _canonical_datetime(value: datetime) -> str:
+    normalized = (value.replace(tzinfo=timezone.utc) if value.tzinfo is None
+                  else value.astimezone(timezone.utc))
+    return normalized.isoformat()
+
+
 class AuditedSafetyController:
     def __init__(self, engine, authorizer: SafetyAuthorizer):
         if authorizer is None:
             raise ValueError("A trusted SafetyAuthorizer is mandatory.")
         self.engine = engine
         self.authorizer = authorizer
+        safety_metadata.create_all(engine)
         audit_metadata.create_all(engine)
         if engine.dialect.name == "sqlite":
             with engine.begin() as conn:
@@ -142,7 +149,7 @@ class AuditedSafetyController:
                 previous_hash=previous_hash,
             )
             canonical = json.dumps(
-                {k: (v.isoformat() if isinstance(v, datetime) else v)
+                {k: (_canonical_datetime(v) if isinstance(v, datetime) else v)
                  for k, v in event.items()},
                 sort_keys=True, separators=(",", ":"))
             digest = hashlib.sha256((previous_hash + canonical).encode()).hexdigest()
