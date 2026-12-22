@@ -224,8 +224,8 @@ class OrderRepository:
             ).values(published_at=now, locked_until=None, lock_token=None))
             return result.rowcount == 1
 
-    def retry_outbox(self, event_id: str, lock_token: str, delay_seconds: int,
-                     error: str, max_attempts: int) -> tuple[bool, bool]:
+    def retry_outbox(self, event_id: str, lock_token: str, order_id: str,
+                     delay_seconds: int, error: str, max_attempts: int) -> tuple[bool, bool]:
         now = datetime.now(timezone.utc)
         with self.engine.begin() as conn:
             current = conn.execute(select(outbox.c.attempts).where(
@@ -249,7 +249,32 @@ class OrderRepository:
                 outbox.c.lock_token == lock_token,
                 outbox.c.published_at.is_(None),
             ).values(**values))
+            if result.rowcount == 1 and dead:
+                conn.execute(update(orders).where(
+                    orders.c.order_id == order_id
+                ).values(status="SUBMISSION_UNKNOWN", updated_at=now))
             return result.rowcount == 1, dead
+
+    def reconcile_order(self, order_id: str, broker_order_id: str) -> bool:
+        """Atomically apply broker truth and close any related unresolved outbox event."""
+        now = datetime.now(timezone.utc)
+        with self.engine.begin() as conn:
+            result = conn.execute(update(orders).where(
+                orders.c.order_id == order_id,
+                orders.c.status.in_(["SUBMISSION_PENDING", "SUBMISSION_UNKNOWN"]),
+            ).values(
+                status="ACCEPTED", broker_order_id=broker_order_id, updated_at=now,
+            ))
+            if result.rowcount != 1:
+                return False
+            conn.execute(update(outbox).where(
+                outbox.c.aggregate_id == order_id,
+                outbox.c.published_at.is_(None),
+            ).values(
+                published_at=now, locked_until=None, lock_token=None,
+                dead_lettered_at=None,
+            ))
+            return True
 
     def pending_outbox(self, limit: int = 100) -> list[dict[str, Any]]:
         with self.engine.connect() as conn:
