@@ -43,3 +43,24 @@ Never commit credentials, API tokens, personal account data or live trading reco
 ## License
 
 Apache-2.0. See [LICENSE](LICENSE).
+
+
+## Simulated outbox worker (development)
+
+Apply PostgreSQL migrations in order before starting services:
+
+```bash
+python -m pip install -e ".[postgres]"
+export AIRBASE_DATABASE_URL="postgresql+psycopg://USER:PASSWORD@HOST:5432/airbase"
+airbase-outbox-worker
+```
+
+The worker requires an explicitly configured durable database; it refuses to start against an implicit in-memory database. It only dispatches to the persistent `SimulatedBroker`. It is not a Capital.com adapter and cannot place live orders.
+
+Operational settings:
+- `AIRBASE_OUTBOX_LEASE_SECONDS` (default 30)
+- `AIRBASE_OUTBOX_POLL_SECONDS` (default 1)
+- `AIRBASE_OUTBOX_BATCH_SIZE` (default 20)
+- `AIRBASE_LOG_LEVEL` (default INFO)
+
+Dead-lettered events are not automatically retried. Alert on them, inspect `last_error`, and run broker reconciliation before any manual redrive.
