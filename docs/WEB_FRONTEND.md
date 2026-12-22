@@ -1,6 +1,6 @@
 # Airbase OS Web — architecture and UX specification
 
-**Status:** initial Firebase identity UI and responsive workspace shell implemented. Backend API route mounting and persistent server-managed sessions remain separate acceptance gates.
+**Status:** initial Firebase identity UI and responsive workspace shell implemented. Protected account API route composition and persistent server-managed sessions remain separate acceptance gates; Firebase identity verification is exposed through the runnable ASGI service.
 
 ## Product role
 
