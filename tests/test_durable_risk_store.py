@@ -65,7 +65,7 @@ class DurableRiskStoreTests(unittest.TestCase):
         payload = {"account_id": "acct", "environment": "DEMO",
                    "idempotency_key": str(uuid4()), "order_id": str(uuid4())}
         self.assertEqual(self.store.authorize_dispatch(payload), "AUTHORIZED")
-        self.store.set_kill_switch("acct", "DEMO", True, "stop after dispatch", "operator")
+        self.audit.set_kill_switch("acct", "DEMO", True, "stop after dispatch", "valid-session")
         self.assertEqual(self.store.authorize_dispatch(payload), "UNCERTAIN")
 
     def test_expired_reservation_blocks_outbox_dispatch(self):
