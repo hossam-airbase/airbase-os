@@ -46,6 +46,9 @@ class AuditedOperatorGrantController:
         now = datetime.now(timezone.utc)
         with self.engine.begin() as conn:
             self._lock_scope(conn, account_id, environment, now)
+            self._assert_current_admin_grant(
+                conn, actor, "identity.grant.create", account_id, environment
+            )
             existing = conn.execute(select(operator_grants.c.grant_id).where(
                 operator_grants.c.issuer == issuer,
                 operator_grants.c.subject == subject,
@@ -81,6 +84,9 @@ class AuditedOperatorGrantController:
         now = datetime.now(timezone.utc)
         with self.engine.begin() as conn:
             self._lock_scope(conn, account_id, environment, now)
+            self._assert_current_admin_grant(
+                conn, actor, "identity.grant.revoke", account_id, environment
+            )
             grant = conn.execute(select(operator_grants).where(
                 operator_grants.c.grant_id == grant_id,
                 operator_grants.c.account_id == account_id,
@@ -99,6 +105,22 @@ class AuditedOperatorGrantController:
                 False, reason, now,
             )
         return grant_id
+
+    @staticmethod
+    def _assert_current_admin_grant(conn, actor, permission, account_id, environment):
+        # Recheck under the same account lock as the mutation. This closes the
+        # revoke-vs-admin-action race left by a pre-transaction token check.
+        current = conn.execute(select(operator_grants.c.grant_id).where(
+            operator_grants.c.issuer == actor.issuer,
+            operator_grants.c.subject == actor.subject,
+            operator_grants.c.permission == permission,
+            operator_grants.c.account_id == account_id,
+            operator_grants.c.environment == environment,
+            operator_grants.c.active.is_(True),
+            operator_grants.c.revoked_at.is_(None),
+        ).limit(1)).first()
+        if current is None:
+            raise SafetyAuthorizationError("OPERATOR_ADMIN_GRANT_REVOKED_OR_MISSING")
 
     @staticmethod
     def _validate_target(issuer, subject, permission, account_id, environment, reason):
