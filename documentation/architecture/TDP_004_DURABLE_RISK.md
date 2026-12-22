@@ -128,3 +128,21 @@ broker fill and position reconciliation remain authoritative.
 - 0009: durable order-kind classification for protective exits.
 - Migration 0006 widens reservation status storage to support long settlement
   states and includes SETTLEMENT_EXCEPTION.
+
+
+### Protective dispatch crash recovery
+
+Protective exits have a separate account-scoped, durable one-way dispatch fence.
+It does not consult the entry kill switch. The worker validates the current
+position before writing the fence, then submits the reduce-only request. On a
+restart with an existing fence, it queries the broker by stable client-order
+reference instead of rerunning stale-position validation or blindly resubmitting.
+A found broker order is acknowledged locally. If the broker cannot establish
+whether the order exists, Airbase records PROTECTIVE_EXIT_UNKNOWN and hands the
+order to broker reconciliation; it does not issue a second exit.
+
+A crash after writing the fence but before sending the broker request can leave
+an unresolved protective exit even if the broker never received it. This is a
+deliberate fail-closed trade-off: automatic retry is permitted only when a
+broker adapter has verified idempotent client-order semantics. Otherwise,
+operator reconciliation is required.
