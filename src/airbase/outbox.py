@@ -87,26 +87,13 @@ class OutboxWorker:
                         else:
                             stale += 1
                         continue
-                    # Deliberately bypasses the entry kill switch: exits reduce risk.
-                    try:
-                        self.protective_exit_validator(payload)
-                    except EmergencyExitRejected as exc:
-                        if self.repository.block_protective_exit_before_dispatch(
-                            event["event_id"], event["lock_token"], event["aggregate_id"],
-                            str(exc),
-                        ):
-                            blocked += 1
-                        else:
-                            stale += 1
-                        continue
-                    dispatch_decision = self.safety_store.authorize_protective_dispatch(payload)
-                    if dispatch_decision == "UNCERTAIN":
-                        # A prior worker may have reached the broker. Never repeat an
-                        # ambiguous protective submission without broker idempotency proof.
-                        if not hasattr(self.broker, "find_by_client_order_id"):
-                            found = None
-                        else:
-                            found = self.broker.find_by_client_order_id(payload["client_order_id"])
+
+                    # A prior fence means the broker call may already have happened.
+                    # Resolve by stable client reference before revalidating the position.
+                    dispatch_state = self.safety_store.protective_dispatch_status(payload)
+                    if dispatch_state == "UNCERTAIN":
+                        found = (self.broker.find_by_client_order_id(payload["client_order_id"])
+                                 if hasattr(self.broker, "find_by_client_order_id") else None)
                         if found is None:
                             if self.repository.block_protective_exit_before_dispatch(
                                 event["event_id"], event["lock_token"], event["aggregate_id"],
@@ -118,10 +105,42 @@ class OutboxWorker:
                                 stale += 1
                             continue
                         ack = found
-                    elif dispatch_decision == "AUTHORIZED":
-                        ack = self.broker.submit_reduce_only_exit(payload)
+                    elif dispatch_state == "NEW":
+                        # Entry kill switch is intentionally not consulted for exits.
+                        try:
+                            self.protective_exit_validator(payload)
+                        except EmergencyExitRejected as exc:
+                            if self.repository.block_protective_exit_before_dispatch(
+                                event["event_id"], event["lock_token"], event["aggregate_id"],
+                                str(exc),
+                            ):
+                                blocked += 1
+                            else:
+                                stale += 1
+                            continue
+                        decision = self.safety_store.authorize_protective_dispatch(payload)
+                        if decision == "AUTHORIZED":
+                            ack = self.broker.submit_reduce_only_exit(payload)
+                        elif decision == "UNCERTAIN":
+                            # Another worker fenced the same request while this worker
+                            # validated it. Do not submit again; query broker truth.
+                            found = (self.broker.find_by_client_order_id(payload["client_order_id"])
+                                     if hasattr(self.broker, "find_by_client_order_id") else None)
+                            if found is None:
+                                if self.repository.block_protective_exit_before_dispatch(
+                                    event["event_id"], event["lock_token"], event["aggregate_id"],
+                                    "CONCURRENT_PROTECTIVE_DISPATCH_UNCERTAIN",
+                                    status="PROTECTIVE_EXIT_UNKNOWN",
+                                ):
+                                    blocked += 1
+                                else:
+                                    stale += 1
+                                continue
+                            ack = found
+                        else:
+                            raise PermissionError("PROTECTIVE_EXIT_DISPATCH_NOT_AUTHORIZED")
                     else:
-                        raise PermissionError("PROTECTIVE_EXIT_DISPATCH_NOT_AUTHORIZED")
+                        raise PermissionError("PROTECTIVE_EXIT_DISPATCH_STATE_INVALID")
                 else:
                     raise ValueError(f"Unsupported outbox event: {event_type}")
                 if self.before_ack:
