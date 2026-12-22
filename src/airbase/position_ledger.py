@@ -14,15 +14,16 @@ from typing import Any
 from uuid import uuid4
 
 from sqlalchemy import (
-    DateTime, Integer, MetaData, Numeric, String, Table, Column, UniqueConstraint,
-    Uuid, and_, insert, select, update,
+    DateTime, Integer, JSON, MetaData, Numeric, String, Table, Column, UniqueConstraint,
+    Uuid, and_, func, insert, select, update,
 )
-from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.postgresql import JSONB, insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
 
 ledger_metadata = MetaData()
+ledger_json_type = JSON().with_variant(JSONB(), "postgresql")
 
 fills = Table(
     "fills", ledger_metadata,
@@ -51,7 +52,7 @@ position_events = Table(
     Column("instrument", String(64), nullable=False),
     Column("source_event_key", String(200), nullable=False),
     Column("event_type", String(32), nullable=False),
-    Column("payload", String, nullable=False),
+    Column("payload", ledger_json_type, nullable=False),
     Column("occurred_at", DateTime(timezone=True), nullable=False),
     Column("recorded_at", DateTime(timezone=True), nullable=False),
     UniqueConstraint("account_id", "environment", "source_event_key",
@@ -82,6 +83,16 @@ account_snapshots = Table(
     Column("equity", Numeric(28, 12), nullable=False),
     Column("available_funds", Numeric(28, 12), nullable=False),
     Column("margin_used", Numeric(28, 12), nullable=False),
+    Column("captured_at", DateTime(timezone=True), nullable=False),
+    Column("recorded_at", DateTime(timezone=True), nullable=False),
+)
+
+
+broker_position_snapshot_batches = Table(
+    "broker_position_snapshot_batches", ledger_metadata,
+    Column("batch_id", Uuid(as_uuid=False), primary_key=True),
+    Column("account_id", String(128), nullable=False),
+    Column("environment", String(16), nullable=False),
     Column("captured_at", DateTime(timezone=True), nullable=False),
     Column("recorded_at", DateTime(timezone=True), nullable=False),
 )
@@ -214,11 +225,11 @@ class PositionLedgerRepository:
                     event_id=str(uuid4()), account_id=fill.account_id,
                     environment=fill.environment, instrument=fill.instrument,
                     source_event_key=source_key, event_type="FILL",
-                    payload=json.dumps({
+                    payload={
                         "fill_id": fill_id, "broker_fill_id": fill.broker_fill_id,
                         "direction": fill.direction, "quantity": str(q),
                         "price": str(price), "commission": str(commission),
-                    }, sort_keys=True),
+                    },
                     occurred_at=fill.executed_at or now, recorded_at=now,
                 ))
 
@@ -294,7 +305,7 @@ class PositionLedgerRepository:
                     event_id=str(uuid4()), account_id=account_id,
                     environment=environment, instrument=instrument,
                     source_event_key=source_event_key, event_type="FINANCING",
-                    payload=json.dumps({"amount": str(amount)}, sort_keys=True),
+                    payload={"amount": str(amount)},
                     occurred_at=occurred_at or now, recorded_at=now,
                 ))
                 result = conn.execute(update(positions).where(and_(
@@ -361,16 +372,33 @@ class PositionLedgerRepository:
     def record_broker_positions(self, account_id: str, environment: str,
                                 broker_positions: list[dict[str, Any]],
                                 captured_at: datetime | None = None) -> None:
-        now, captured = _now(), captured_at or _now()
+        now, captured, batch_id = _now(), captured_at or _now(), str(uuid4())
         with self.engine.begin() as conn:
+            latest = conn.execute(select(func.max(
+                broker_position_snapshot_batches.c.captured_at
+            )).where(and_(
+                broker_position_snapshot_batches.c.account_id == account_id,
+                broker_position_snapshot_batches.c.environment == environment,
+            ))).scalar_one()
+            if latest is not None:
+                latest_cmp = latest if latest.tzinfo else latest.replace(tzinfo=timezone.utc)
+                captured_cmp = captured if captured.tzinfo else captured.replace(tzinfo=timezone.utc)
+                if captured_cmp < latest_cmp:
+                    raise ValueError("Stale broker position snapshot rejected.")
+            conn.execute(insert(broker_position_snapshot_batches).values(
+                batch_id=batch_id, account_id=account_id, environment=environment,
+                captured_at=captured, recorded_at=now,
+            ))
             for item in broker_positions:
                 conn.execute(insert(broker_position_snapshots).values(
-                    snapshot_id=str(uuid4()), account_id=account_id,
-                    environment=environment, instrument=item["instrument"],
+                    snapshot_id=str(uuid4()), batch_id=batch_id,
+                    account_id=account_id, environment=environment,
+                    instrument=item["instrument"],
                     net_quantity=_decimal(item["net_quantity"]),
                     average_entry_price=_decimal(item.get("average_entry_price", 0)),
                     captured_at=captured, recorded_at=now,
                 ))
+        return batch_id
 
 
 class AccountExposureReconciler:
