@@ -52,7 +52,7 @@ a{color:inherit;text-decoration:none}
 .sidebar-brand{display:flex;align-items:center;gap:11px;padding:0 10px 32px}
 .workspace-label{color:var(--faint);padding:0 12px 13px}.workspace-label span{float:right;color:var(--teal)}
 .sidebar nav{display:grid;gap:4px}
-.nav-item{height:42px;display:flex;align-items:center;gap:12px;padding:0 12px;border-radius:8px;color:#91a1b0;font-size:12px;transition:background .15s,color .15s}
+.nav-item{height:42px;display:flex;align-items:center;gap:12px;padding:0 12px;border:0;background:none;width:100%;text-align:left;border-radius:8px;color:#91a1b0;font-size:12px;transition:background .15s,color .15s}
 .nav-item:hover{background:#111e2a;color:var(--text)}.nav-item.active{background:rgba(85,214,189,.1);color:var(--teal);box-shadow:inset 2px 0 var(--teal)}
 .nav-icon{width:17px;text-align:center;font-size:16px}.nav-soon{margin-left:auto;color:#536577;font:8px ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace}
 .sidebar-bottom{margin-top:auto;display:grid;gap:15px}.environment-chip{padding:12px 9px;border:1px solid var(--line);border-radius:8px;color:#a2b2c0;font-size:9px;display:flex;align-items:center;gap:8px}.environment-chip .status-dot:before{width:5px;height:5px}
