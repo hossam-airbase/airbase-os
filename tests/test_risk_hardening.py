@@ -35,6 +35,8 @@ class RiskHardeningTests(unittest.TestCase):
             peak_equity=Decimal("10500"),
             spread_bps=Decimal("2"),
             market_data_age_ms=200,
+            kill_switch_active=False, trading_halted=False,
+            broker_connected=True, reconciliation_clean=True,
             snapshot_version="acct-snapshot-42",
         )
 
@@ -99,11 +101,15 @@ class RiskHardeningTests(unittest.TestCase):
         self.assertEqual(wide.reason, "SPREAD_LIMIT")
         self.assertEqual(stale.reason, "MARKET_DATA_AGE_LIMIT")
 
+    def test_missing_context_fails_closed_when_advanced_limits_enabled(self):
+        result = self.gate.evaluate_decision(self.intent, PlatformState.TRADING)
+        self.assertEqual(result.reason, "RISK_CONTEXT_MISSING")
+
     def test_missing_required_risk_telemetry_fails_closed(self):
         result = self.gate.evaluate_decision(
             self.intent, PlatformState.TRADING, context=RiskContext()
         )
-        self.assertEqual(result.reason, "RISK_CONTEXT_OPEN_POSITION_COUNT_MISSING")
+        self.assertEqual(result.reason, "RISK_CONTEXT_KILL_SWITCH_STATE_MISSING")
 
     def test_policy_rejects_invalid_fraction(self):
         with self.assertRaises(ValueError):
