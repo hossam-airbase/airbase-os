@@ -60,6 +60,7 @@ class OrderManagementSystem:
 
         status = OrderStatus.ACCEPTED if ack.accepted else OrderStatus.SUBMISSION_UNKNOWN
         self.repository.update_status(row["order_id"], status.value, ack.broker_order_id)
+        self.repository.mark_outbox_published(row["order_id"])
         return self._to_result(self.repository.get_order(row["order_id"]))
 
     def reconcile(self) -> list[OrderResult]:
@@ -72,6 +73,7 @@ class OrderManagementSystem:
                 continue
             status = OrderStatus.ACCEPTED if ack.accepted else OrderStatus.SUBMISSION_UNKNOWN
             self.repository.update_status(row["order_id"], status.value, ack.broker_order_id)
+            self.repository.mark_outbox_published(row["order_id"])
             results.append(self._to_result(
                 self.repository.get_order(row["order_id"])
             ))
