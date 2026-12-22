@@ -1,8 +1,8 @@
-"""PostgreSQL integration coverage; enabled by CI's PostgreSQL service."""
+"""PostgreSQL migration, concurrency and restart integration tests."""
 import os
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
-from pathlib import Path
 from uuid import uuid4
 
 POSTGRES_URL = os.getenv("AIRBASE_TEST_POSTGRES_URL")
@@ -10,51 +10,88 @@ POSTGRES_URL = os.getenv("AIRBASE_TEST_POSTGRES_URL")
 
 @unittest.skipUnless(POSTGRES_URL, "PostgreSQL integration service is not configured")
 class PostgreSQLPersistenceTests(unittest.TestCase):
-    def test_migration_and_transactional_idempotency(self):
+    @classmethod
+    def setUpClass(cls):
         import psycopg
-
+        from pathlib import Path
         conninfo = POSTGRES_URL.replace("postgresql+psycopg://", "postgresql://")
-        migration = (
-            Path(__file__).parents[1] / "migrations" /
-            "0001_tdp001_phase2_postgresql.sql"
-        ).read_text(encoding="utf-8")
+        migration_dir = Path(__file__).parents[1] / "migrations"
         with psycopg.connect(conninfo, autocommit=True) as connection:
-            connection.execute(migration, prepare=False)
+            connection.execute((migration_dir / "0001_tdp001_phase2_postgresql.sql").read_text(), prepare=False)
+            connection.execute((migration_dir / "0002_tdp001_durable_simulator.sql").read_text(), prepare=False)
 
-        from airbase.database import IdempotencyConflict, OrderRepository
+    def setUp(self):
+        from airbase.broker import SimulatedBroker
+        from airbase.database import OrderRepository
         from airbase.domain import Direction, Environment, TradeIntent
+        from airbase.oms import OrderManagementSystem
+        from airbase.outbox import OutboxWorker
+        from airbase.risk import RiskGate, RiskPolicy
+        from airbase.domain import PlatformState
 
-        repository = OrderRepository(POSTGRES_URL)
-        account = f"SIM-{uuid4()}"
-        key = uuid4()
-        intent = TradeIntent(
-            account_id=account,
-            environment=Environment.DEMO,
-            instrument="EURUSD",
-            direction=Direction.BUY,
-            quantity=Decimal("0.10"),
-            idempotency_key=key,
+        self.repository = OrderRepository(POSTGRES_URL)
+        self.broker = SimulatedBroker(self.repository)
+        self.lifecycle_state = PlatformState.TRADING
+        self.risk = RiskGate(RiskPolicy(max_order_quantity=Decimal("1")))
+        self.oms = OrderManagementSystem(self.repository, self.risk, lambda: self.lifecycle_state)
+        self.worker = OutboxWorker(self.repository, self.broker)
+        self.intent_type = TradeIntent
+        self.direction = Direction
+        self.environment = Environment
+
+    def tearDown(self):
+        self.repository.close()
+
+    def intent(self, account, key):
+        return self.intent_type(
+            account_id=account, environment=self.environment.DEMO,
+            instrument="EURUSD", direction=self.direction.BUY,
+            quantity=Decimal("0.10"), idempotency_key=key,
         )
-        try:
-            first, created = repository.create_or_get(intent, "SUBMISSION_PENDING")
-            replay, replay_created = repository.create_or_get(intent, "SUBMISSION_PENDING")
-            self.assertTrue(created)
-            self.assertFalse(replay_created)
-            self.assertEqual(first["order_id"], replay["order_id"])
-            self.assertEqual(len(repository.pending_outbox()), 1)
 
-            changed = TradeIntent(
-                account_id=account,
-                environment=Environment.DEMO,
-                instrument="EURUSD",
-                direction=Direction.BUY,
-                quantity=Decimal("0.20"),
-                idempotency_key=key,
-            )
-            with self.assertRaises(IdempotencyConflict):
-                repository.create_or_get(changed, "SUBMISSION_PENDING")
-        finally:
-            repository.close()
+    def test_concurrent_idempotency_across_connections(self):
+        account, key = f"PG-SIM-{uuid4()}", uuid4()
+        intent = self.intent(account, key)
+        with ThreadPoolExecutor(max_workers=12) as pool:
+            results = list(pool.map(lambda _: self.oms.submit(intent), range(12)))
+        self.assertEqual(len({r.order_id for r in results}), 1)
+        self.assertEqual(len(self.repository.pending_outbox()), 1)
+
+    def test_workers_claim_distinct_events(self):
+        account = f"PG-SIM-{uuid4()}"
+        for _ in range(12):
+            self.oms.submit(self.intent(account, uuid4()))
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            claims = list(pool.map(lambda _: self.repository.claim_outbox(6, 60), range(2)))
+        ids = [row["event_id"] for claim in claims for row in claim]
+        self.assertEqual(len(ids), 12)
+        self.assertEqual(len(set(ids)), 12)
+
+    def test_restart_replay_and_reconciliation(self):
+        account = f"PG-SIM-{uuid4()}"
+        result = self.oms.submit(self.intent(account, uuid4()))
+        event = self.repository.claim_outbox(1, 60)[0]
+        ack = self.broker.submit_event(event["payload"])
+        self.assertTrue(ack.accepted)
+        self.repository.close()
+
+        from airbase.database import OrderRepository
+        from airbase.broker import SimulatedBroker
+        from airbase.outbox import OutboxWorker
+        self.repository = OrderRepository(POSTGRES_URL)
+        self.broker = SimulatedBroker(self.repository)
+        # Expire lease to model worker/process loss before acknowledgement.
+        from datetime import datetime, timedelta, timezone
+        from sqlalchemy import update
+        from airbase.database import outbox
+        with self.repository.engine.begin() as conn:
+            conn.execute(update(outbox).where(
+                outbox.c.aggregate_id == str(result.order_id)
+            ).values(locked_until=datetime.now(timezone.utc) - timedelta(seconds=1)))
+        report = OutboxWorker(self.repository, self.broker).run_once()
+        self.assertEqual(report.acknowledged, 1)
+        self.assertEqual(len(self.broker.list_orders()), 1)
+        self.assertEqual(self.repository.get_order(str(result.order_id))["status"], "ACCEPTED")
 
 
 if __name__ == "__main__":
