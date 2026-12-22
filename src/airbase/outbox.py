@@ -6,6 +6,7 @@ import logging
 from typing import Callable
 
 from airbase.domain import OrderStatus
+from airbase.emergency_exit import EmergencyExitRejected
 
 logger = logging.getLogger(__name__)
 
@@ -72,7 +73,17 @@ class OutboxWorker:
                     if not hasattr(self.broker, "submit_reduce_only_exit"):
                         raise RuntimeError("BROKER_REDUCE_ONLY_EXIT_NOT_SUPPORTED")
                     # Deliberately bypasses the entry kill switch: exits reduce risk.
-                    self.protective_exit_validator(payload)
+                    try:
+                        self.protective_exit_validator(payload)
+                    except EmergencyExitRejected as exc:
+                        if self.repository.block_protective_exit_before_dispatch(
+                            event["event_id"], event["lock_token"], event["aggregate_id"],
+                            str(exc),
+                        ):
+                            blocked += 1
+                        else:
+                            stale += 1
+                        continue
                     ack = self.broker.submit_reduce_only_exit(payload)
                 else:
                     raise ValueError(f"Unsupported outbox event: {event_type}")
