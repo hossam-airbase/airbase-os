@@ -44,14 +44,22 @@ class OutboxWorker:
                 if event["event_type"] != "OrderSubmissionRequested":
                     raise ValueError(f"Unsupported outbox event: {event['event_type']}")
                 payload = event["payload"]
-                if self.safety_store is not None and not self.safety_store.authorize_dispatch(payload):
-                    self.repository.block_entry_before_dispatch(
-                        event["event_id"], event["lock_token"], event["aggregate_id"],
-                        "DURABLE_KILL_SWITCH_ACTIVE")
-                    self.safety_store.release_reservation_for_order(
-                        payload["account_id"], payload["environment"], payload["idempotency_key"])
-                    blocked += 1
-                    continue
+                if self.safety_store is not None:
+                    dispatch_decision = self.safety_store.authorize_dispatch(payload)
+                    if dispatch_decision != "AUTHORIZED":
+                        reason = ("DURABLE_KILL_SWITCH_ACTIVE" if dispatch_decision == "BLOCKED"
+                                  else "PRIOR_DISPATCH_AUTHORIZATION_UNCERTAIN")
+                        order_status = ("SUBMISSION_BLOCKED" if dispatch_decision == "BLOCKED"
+                                        else OrderStatus.SUBMISSION_UNKNOWN.value)
+                        self.repository.block_entry_before_dispatch(
+                            event["event_id"], event["lock_token"], event["aggregate_id"],
+                            reason, status=order_status)
+                        if dispatch_decision == "BLOCKED":
+                            self.safety_store.release_reservation_for_order(
+                                payload["account_id"], payload["environment"],
+                                payload["idempotency_key"])
+                        blocked += 1
+                        continue
                 ack = self.broker.submit_event(payload)
                 if self.before_ack:
                     self.before_ack(event)  # test crash after broker commit, before ack
