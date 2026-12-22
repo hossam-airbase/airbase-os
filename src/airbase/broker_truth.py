@@ -81,6 +81,43 @@ class BrokerTruthReconciler:
         if not (truth.orders_complete and truth.fills_complete and truth.positions_complete):
             raise ValueError("Broker truth snapshot is incomplete; settlement is forbidden.")
 
+        # Validate the entire broker snapshot before mutating any local ledger.
+        order_ids = set()
+        for order in truth.orders:
+            if order.get("account_id") != account_id or order.get("environment") != environment:
+                raise ValueError("Broker order scope mismatch.")
+            client_id = order.get("client_order_id")
+            if not client_id or client_id in order_ids or not order.get("status"):
+                raise ValueError("Broker order identity/status is missing or duplicated.")
+            order_ids.add(client_id)
+        seen_fills = set()
+        for item in truth.fills:
+            if item.get("account_id") != account_id or item.get("environment") != environment:
+                raise ValueError("Broker fill scope mismatch.")
+            required = ("instrument", "broker_fill_id", "order_id", "direction",
+                        "quantity", "price", "account_notional")
+            if any(item.get(key) is None for key in required):
+                raise ValueError("Broker fill is missing required authoritative fields.")
+            if item["order_id"] not in order_ids:
+                raise ValueError("Broker fill references an order absent from complete order snapshot.")
+            if item["broker_fill_id"] in seen_fills:
+                raise ValueError("Duplicate broker fill reference in one snapshot.")
+            seen_fills.add(item["broker_fill_id"])
+            if Decimal(str(item["quantity"])) <= 0 or Decimal(str(item["price"])) <= 0:
+                raise ValueError("Broker fill quantity and price must be positive.")
+            if Decimal(str(item["account_notional"])) <= 0:
+                raise ValueError("Broker account-currency fill notional must be positive.")
+            if item["direction"] not in ("BUY", "SELL"):
+                raise ValueError("Broker fill direction is not normalized.")
+        for item in truth.positions:
+            if not item.get("instrument") or item.get("net_quantity") is None:
+                raise ValueError("Broker position snapshot is missing instrument/quantity.")
+            Decimal(str(item["net_quantity"]))
+        if not truth.currency or any(value is None for value in (
+            truth.balance, truth.equity, truth.available_funds, truth.margin_used
+        )):
+            raise ValueError("Broker account snapshot is incomplete.")
+
         inserted = 0
         fill_order_ids: set[str] = set()
         for item in truth.fills:
