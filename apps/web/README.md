@@ -31,7 +31,7 @@ Enable Google and Email/Password providers in Firebase Authentication and add th
 
 ## Current integration boundary
 
-The frontend now calls `GET /api/v1/identity/me` through a same-origin Next.js proxy. The backend ASGI composition root independently verifies the Firebase ID token and returns minimal identity metadata. This proves authentication only; it does not grant account permissions. Protected account routes still require the separately injected Airbase grant authorizer and route-policy resolver; account discovery and broker data routes are not yet available. Until that backend work is complete, the workspace deliberately reports API and broker connectivity as unavailable; it does not display fabricated account balances or trade data.
+The frontend now calls `GET /api/v1/identity/me` through a same-origin Next.js proxy. The runnable `airbase-api` ASGI service independently verifies the Firebase ID token using Firebase Admin Application Default Credentials and returns minimal identity metadata. This proves authentication only; it does not grant account permissions. Protected account routes still require the separately injected Airbase grant authorizer and route-policy resolver; account discovery and broker data routes are not yet available. Until that backend work is complete, the workspace deliberately reports API and broker connectivity as unavailable; it does not display fabricated account balances or trade data.
 
 ## Design direction
 
