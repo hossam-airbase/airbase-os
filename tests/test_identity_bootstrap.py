@@ -63,6 +63,18 @@ class FirstAdminBootstrapTests(unittest.TestCase):
                 account_id="demo-1", environment="DEMO", reason="repeat",
             )
 
+    def test_bootstrap_marker_is_immutable(self):
+        self.bootstrap.bootstrap_first_admin(
+            firebase_id_token="valid-firebase-token", supplied_secret="x" * 48,
+            account_id="demo-1", environment="DEMO", reason="Owner bootstrap",
+        )
+        with self.assertRaises(Exception):
+            with self.engine.begin() as conn:
+                conn.execute(identity_bootstrap_state.update().values(subject="tampered"))
+        with self.assertRaises(Exception):
+            with self.engine.begin() as conn:
+                conn.execute(identity_bootstrap_state.delete())
+
     def test_wrong_bootstrap_secret_does_not_consume_bootstrap(self):
         with self.assertRaisesRegex(SafetyAuthorizationError, "SECRET_INVALID"):
             self.bootstrap.bootstrap_first_admin(
