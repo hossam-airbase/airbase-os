@@ -11,7 +11,7 @@ The web application is the operator's control surface for Airbase OS. It must ne
 - Next.js 16.5.3 (Active LTS), App Router, React 19.3.1 and TypeScript.
 - Firebase JavaScript SDK 13.5.1 modular API.
 - CSS custom properties and semantic React components; avoid coupling the product to a short-lived component framework.
-- Node.js 22 LTS baseline.
+- Node.js 24.12+ baseline, matching the Firebase JS SDK 13.5.1 engine requirement.
 - Production builds must use supported LTS/security releases, exact dependency versions, and a committed package lock before deployment.
 
 The selected framework and SDK versions reflect the current stable release line at implementation time. Next.js 16 is Active LTS and Firebase's modular SDK is the recommended API for new web apps. Reassess versions at each release train; do not auto-upgrade production dependencies without CI and security review.
