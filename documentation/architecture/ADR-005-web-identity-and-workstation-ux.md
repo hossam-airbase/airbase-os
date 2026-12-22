@@ -13,7 +13,7 @@ Airbase needs a modern operator interface without conflating identity authentica
 1. Build the frontend in apps/web using Next.js 16 App Router, React 19 and TypeScript.
 2. Use Firebase JavaScript SDK modular APIs for Google and Email/Password authentication.
 3. Configure browser auth with memory-only persistence. Do not persist ID tokens in localStorage or IndexedDB.
-4. Obtain ID tokens on demand and send them as Bearer credentials to the backend over TLS. The backend remains the authority for token verification and scoped grants.
+4. Obtain ID tokens on demand and send them as Bearer credentials to the same-origin Next.js `/api/*` proxy. Next.js forwards to the server-only `AIRBASE_API_ORIGIN` over HTTPS. The backend remains the authority for token verification and scoped grants.
 5. Do not implement persistent browser sessions until a server-managed Firebase session-cookie exchange, CSRF defense, revocation, rotation and logout invalidation are designed and tested.
 6. Adopt a risk-first workstation design: operational state, account/environment, broker reconciliation, exposure and drawdown outrank decorative analytics.
 7. Render unavailable backend data as explicit disconnected/unknown states. Do not fabricate account balances, positions, risk values or trading performance.
@@ -22,7 +22,7 @@ Airbase needs a modern operator interface without conflating identity authentica
 ## Consequences
 
 - A page reload requires a new sign-in during the initial phase.
-- The web shell can be reviewed before the account API is available, but it is not an operational trading dashboard.
+- The web shell now verifies Firebase tokens server-side through `/api/v1/identity/me`. This endpoint proves identity only; account authorization and broker data APIs remain separate. The shell is not an operational trading dashboard.
 - API and broker state remain unavailable until backend route wiring and read models are complete.
 - A later persistent session ADR may improve usability but increases the security surface and requires CSRF/session lifecycle controls.
 - Dependency versions and design tokens must be maintained through CI and reviewed upgrade trains.
