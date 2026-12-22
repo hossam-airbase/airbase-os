@@ -79,6 +79,17 @@ class PostgreSQLPositionLedgerTests(unittest.TestCase):
         self.assertEqual(position.net_quantity, Decimal("0.4"))
         self.assertEqual(position.average_entry_price, Decimal("1.25"))
 
+
+    def test_postgres_rejects_mutation_of_immutable_fill_facts(self):
+        from sqlalchemy import text
+        self.assertTrue(self.ledger.record_fill(self.fill("F-IMMUTABLE", "0.1", "1.1")))
+        with self.assertRaises(Exception):
+            with self.orders.engine.begin() as conn:
+                conn.execute(text(
+                    "UPDATE fills SET price = 9.99 "
+                    "WHERE account_id = :account AND broker_fill_id = :fill"
+                ), {"account": self.account, "fill": "F-IMMUTABLE"})
+
     def test_reconciliation_records_broker_only_and_local_only_positions(self):
         self.ledger.record_fill(self.fill("F-LOCAL", "0.2", "1.1"))
         from airbase.position_ledger import AccountExposureReconciler
