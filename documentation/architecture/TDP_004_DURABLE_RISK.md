@@ -126,6 +126,7 @@ broker fill and position reconciliation remain authoritative.
 
 - 0008: authenticated safety audit history with database-level UPDATE/DELETE/TRUNCATE guard.
 - 0009: durable order-kind classification for protective exits.
+- 0010: account-scoped protective-exit dispatch fence and ambiguous-ack recovery.
 - Migration 0006 widens reservation status storage to support long settlement
   states and includes SETTLEMENT_EXCEPTION.
 
