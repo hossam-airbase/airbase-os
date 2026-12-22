@@ -82,6 +82,23 @@ class PostgreSQLPositionLedgerTests(unittest.TestCase):
 
 
 
+
+    def test_postgres_duplicate_correction_delivery_is_idempotent(self):
+        from airbase.position_ledger import FillCorrectionInput
+        self.ledger.record_fill(self.fill("F-PG-CORR-DUP", "0.2", "1.1"))
+        correction = FillCorrectionInput(
+            account_id=self.account, environment="DEMO", instrument="EURUSD",
+            original_broker_fill_id="F-PG-CORR-DUP",
+            broker_correction_id="C-PG-DUP", action="VOID",
+            reason="Broker cancellation",
+        )
+        self.assertTrue(self.ledger.record_fill_correction(correction))
+        self.assertFalse(self.ledger.record_fill_correction(correction))
+        position = self.ledger.get_position(
+            self.account, "DEMO", "EURUSD", Decimal("1.2")
+        )
+        self.assertEqual(position.net_quantity, Decimal("0"))
+
     def test_postgres_fill_correction_is_immutable_and_replayable(self):
         from sqlalchemy import text
         from airbase.position_ledger import FillCorrectionInput
