@@ -82,6 +82,18 @@ class EmergencyExitExecutionTests(unittest.TestCase):
         self.assertFalse(created_again)
         self.assertEqual(first["order_id"], second["order_id"])
 
+    def test_transient_reconciliation_drift_defers_exit_without_blocking_intent(self):
+        row, _ = self.executor.request_exit(
+            "acct", "DEMO", "EURUSD", Decimal("1"), "risk breach", uuid4())
+        self.context["reconciliation_status"] = "DRIFT"
+        worker = OutboxWorker(
+            self.repository, self.broker, protective_exit_validator=self.guard)
+        report = worker.run_once()
+        self.assertEqual(report.retried, 1)
+        self.assertEqual(self.repository.get_order(row["order_id"])["status"],
+                         "PROTECTIVE_EXIT_PENDING")
+        self.assertIsNone(self.broker.find_by_client_order_id(row["order_id"]))
+
     def test_stale_position_version_prevents_broker_submission(self):
         row, _ = self.executor.request_exit(
             "acct", "DEMO", "EURUSD", Decimal("1"), "risk breach", uuid4())
