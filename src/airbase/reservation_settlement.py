@@ -9,19 +9,20 @@ from uuid import uuid4
 
 from sqlalchemy import (
     Column, DateTime, MetaData, Numeric, String, Table, UniqueConstraint,
-    insert, select, update,
+    insert, select, update, Uuid,
 )
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from airbase.safety import reservations
 
 metadata = MetaData()
 settlements = Table(
     "risk_reservation_settlements", metadata,
-    Column("settlement_id", String(36), primary_key=True),
+    Column("settlement_id", Uuid(as_uuid=False), primary_key=True),
     Column("account_id", String(128), nullable=False),
     Column("environment", String(16), nullable=False),
-    Column("order_id", String(36), nullable=False),
+    Column("order_id", Uuid(as_uuid=False), nullable=False),
     Column("broker_fill_id", String(160), nullable=False),
     Column("fill_notional", Numeric(28, 12), nullable=False),
     Column("recorded_at", DateTime(timezone=True), nullable=False),
@@ -49,14 +50,25 @@ class FillBackedReservationSettlement:
             )).mappings().first()
             if hold is None:
                 return False
-            try:
-                conn.execute(insert(settlements).values(
-                    settlement_id=str(uuid4()), account_id=account_id,
-                    environment=environment, order_id=order_id,
-                    broker_fill_id=broker_fill_id, fill_notional=amount,
-                    recorded_at=now,
-                ))
-            except IntegrityError:
+            values = dict(settlement_id=str(uuid4()), account_id=account_id,
+                environment=environment, order_id=order_id,
+                broker_fill_id=broker_fill_id, fill_notional=amount, recorded_at=now)
+            dialect = self.engine.dialect.name
+            if dialect == "postgresql":
+                inserted = conn.execute(pg_insert(settlements).values(**values)
+                    .on_conflict_do_nothing(
+                        index_elements=[settlements.c.account_id,
+                                        settlements.c.environment,
+                                        settlements.c.broker_fill_id]))
+            elif dialect == "sqlite":
+                inserted = conn.execute(sqlite_insert(settlements).values(**values)
+                    .on_conflict_do_nothing(
+                        index_elements=[settlements.c.account_id,
+                                        settlements.c.environment,
+                                        settlements.c.broker_fill_id]))
+            else:
+                inserted = conn.execute(insert(settlements).values(**values))
+            if inserted.rowcount != 1:
                 return False
             conn.execute(update(reservations).where(
                 reservations.c.reservation_id == hold["reservation_id"],
