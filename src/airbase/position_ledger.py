@@ -271,8 +271,9 @@ class ManagementState(StrEnum):
 
 
 class PositionLedgerRepository:
-    def __init__(self, engine: Engine):
+    def __init__(self, engine: Engine, reservation_settlement=None):
         self.engine = engine
+        self.reservation_settlement = reservation_settlement
         ledger_metadata.create_all(engine)
 
     def record_fill(self, fill: FillInput, source_event_key: str | None = None) -> bool:
@@ -361,10 +362,18 @@ class PositionLedgerRepository:
                     fees_total=_decimal(old["fees_total"]) + commission,
                     version=old["version"] + 1, updated_at=now,
                 ))
-            return True
+            inserted = True
         except IntegrityError:
             # A duplicate delivery rolls back both the fill and projection update.
-            return False
+            inserted = False
+        # Settlement is deliberately replayed even for duplicate fill delivery:
+        # this closes the crash window between ledger commit and reservation update.
+        if self.reservation_settlement is not None and fill.order_id is not None:
+            self.reservation_settlement.record_fill(
+                fill.account_id, fill.environment, fill.order_id,
+                fill.broker_fill_id, q * price,
+            )
+        return inserted
 
 
     def record_fill_correction(self, correction: FillCorrectionInput) -> bool:
