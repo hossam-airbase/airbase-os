@@ -113,12 +113,12 @@ CREATE INDEX IF NOT EXISTS ix_reconciliation_open
 CREATE OR REPLACE FUNCTION airbase_reject_ledger_mutation()
 RETURNS trigger
 LANGUAGE plpgsql
-AS $
+AS $airbase$
 BEGIN
     RAISE EXCEPTION 'Airbase ledger table % is append-only; % is prohibited',
         TG_TABLE_NAME, TG_OP;
 END;
-$;
+$airbase$;
 
 DROP TRIGGER IF EXISTS trg_fills_immutable ON fills;
 CREATE TRIGGER trg_fills_immutable
