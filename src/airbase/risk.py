@@ -57,10 +57,10 @@ class RiskContext:
     Exposure values are absolute marked exposure in account currency. P&L is
     signed. The provider must supply a coherent snapshot, not mixed timestamps.
     """
-    kill_switch_active: bool = False
-    trading_halted: bool = False
-    broker_connected: bool = True
-    reconciliation_clean: bool = True
+    kill_switch_active: bool | None = None
+    trading_halted: bool | None = None
+    broker_connected: bool | None = None
+    reconciliation_clean: bool | None = None
     open_position_count: int | None = None
     estimated_order_notional: Decimal | None = None
     account_equity: Decimal | None = None
@@ -108,13 +108,31 @@ class RiskGate:
             if not live_entry_authorized:
                 return reject("LIVE_ENTRY_AUTHORIZATION_REQUIRED")
 
+        context_required = any(value is not None for value in (
+            self.policy.max_open_positions, self.policy.max_order_notional,
+            self.policy.max_account_exposure_fraction,
+            self.policy.max_instrument_exposure_fraction,
+            self.policy.max_daily_loss_fraction, self.policy.max_drawdown_fraction,
+            self.policy.max_spread_bps, self.policy.max_market_data_age_ms,
+        ))
+        if context is None and context_required:
+            return reject("RISK_CONTEXT_MISSING")
+
         if context is not None:
+            if context.kill_switch_active is None:
+                return reject("RISK_CONTEXT_KILL_SWITCH_STATE_MISSING")
             if context.kill_switch_active:
                 return reject("KILL_SWITCH_ACTIVE")
+            if context.trading_halted is None:
+                return reject("RISK_CONTEXT_TRADING_HALT_STATE_MISSING")
             if context.trading_halted:
                 return reject("TRADING_HALTED")
+            if context.broker_connected is None:
+                return reject("RISK_CONTEXT_BROKER_STATUS_MISSING")
             if not context.broker_connected:
                 return reject("BROKER_DISCONNECTED")
+            if context.reconciliation_clean is None:
+                return reject("RISK_CONTEXT_RECONCILIATION_STATUS_MISSING")
             if not context.reconciliation_clean:
                 return reject("RECONCILIATION_NOT_CLEAN")
 
