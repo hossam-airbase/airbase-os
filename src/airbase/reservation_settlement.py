@@ -47,7 +47,7 @@ class FillBackedReservationSettlement:
                 reservations.c.account_id == account_id,
                 reservations.c.environment == environment,
                 reservations.c.order_id == order_id,
-            )).mappings().first()
+            ).with_for_update()).mappings().first()
             if hold is None:
                 return False
             values = dict(settlement_id=str(uuid4()), account_id=account_id,
@@ -79,8 +79,13 @@ class FillBackedReservationSettlement:
     def mark_order_terminal(self, order_id) -> bool:
         """Mark a reservation for reconciliation after broker confirms terminal state."""
         with self.engine.begin() as conn:
+            hold = conn.execute(select(reservations).where(
+                reservations.c.order_id == order_id
+            ).with_for_update()).mappings().first()
+            if hold is None or hold["status"] not in ("SUBMITTING", "PARTIALLY_FILLED"):
+                return False
             result = conn.execute(update(reservations).where(
-                reservations.c.order_id == order_id,
+                reservations.c.reservation_id == hold["reservation_id"],
                 reservations.c.status.in_(["SUBMITTING", "PARTIALLY_FILLED"]),
             ).values(status="SETTLED_PENDING_RECONCILIATION"))
         return result.rowcount == 1
@@ -88,12 +93,17 @@ class FillBackedReservationSettlement:
     def confirm_position_reconciled(self, order_id) -> bool:
         """Only call after broker positions include all fills for this order."""
         with self.engine.begin() as conn:
+            hold = conn.execute(select(reservations).where(
+                reservations.c.order_id == order_id
+            ).with_for_update()).mappings().first()
+            if hold is None or hold["status"] != "SETTLED_PENDING_RECONCILIATION":
+                return False
             has_fill = conn.execute(select(settlements.c.settlement_id).where(
                 settlements.c.order_id == order_id).limit(1)).first()
             if not has_fill:
                 return False
             result = conn.execute(update(reservations).where(
-                reservations.c.order_id == order_id,
+                reservations.c.reservation_id == hold["reservation_id"],
                 reservations.c.status == "SETTLED_PENDING_RECONCILIATION",
             ).values(status="CONSUMED"))
         return result.rowcount == 1
@@ -101,12 +111,17 @@ class FillBackedReservationSettlement:
     def release_confirmed_unfilled(self, order_id) -> bool:
         """Release only after broker truth confirms rejection/cancellation and zero fills."""
         with self.engine.begin() as conn:
+            hold = conn.execute(select(reservations).where(
+                reservations.c.order_id == order_id
+            ).with_for_update()).mappings().first()
+            if hold is None or hold["status"] not in ("SUBMITTING", "ACTIVE"):
+                return False
             has_fill = conn.execute(select(settlements.c.settlement_id).where(
                 settlements.c.order_id == order_id).limit(1)).first()
             if has_fill:
                 return False
             result = conn.execute(update(reservations).where(
-                reservations.c.order_id == order_id,
+                reservations.c.reservation_id == hold["reservation_id"],
                 reservations.c.status.in_(["SUBMITTING", "ACTIVE"]),
             ).values(status="RELEASED"))
         return result.rowcount == 1
