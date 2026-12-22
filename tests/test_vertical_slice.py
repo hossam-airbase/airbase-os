@@ -147,10 +147,29 @@ class VerticalSliceTests(unittest.TestCase):
     def test_outbox_worker_retry_then_dispatch(self):
         self.activate()
         self.oms.submit(self.make_intent())
-        def fail(_event):
-            raise RuntimeError("injected failure")
-        report = OutboxWorker(self.repository, self.broker, before_ack=fail).run_once()
+
+        class TransientBrokerFailure:
+            def __init__(self, delegate):
+                self.delegate = delegate
+                self.failed = False
+            def submit_event(self, payload):
+                if not self.failed:
+                    self.failed = True
+                    raise TimeoutError("transient simulator transport failure")
+                return self.delegate.submit_event(payload)
+
+        flaky = TransientBrokerFailure(self.broker)
+        report = OutboxWorker(self.repository, flaky).run_once()
         self.assertEqual(report.retried, 1)
+        from datetime import datetime, timedelta, timezone
+        from sqlalchemy import update
+        from airbase.database import outbox
+        with self.repository.engine.begin() as conn:
+            conn.execute(update(outbox).values(
+                available_at=datetime.now(timezone.utc) - timedelta(seconds=1)
+            ))
+        report = OutboxWorker(self.repository, flaky).run_once()
+        self.assertEqual(report.acknowledged, 1)
         self.assertEqual(len(self.broker.list_orders()), 1)
 
     def test_outbox_dead_letters_after_bounded_attempts(self):
