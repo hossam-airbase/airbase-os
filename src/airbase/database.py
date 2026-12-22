@@ -216,7 +216,8 @@ class OrderRepository:
     def unresolved_orders(self) -> list[dict[str, Any]]:
         with self.engine.connect() as conn:
             rows = conn.execute(select(orders).where(
-                orders.c.status.in_(["SUBMISSION_PENDING", "SUBMISSION_UNKNOWN"])
+                orders.c.status.in_(["SUBMISSION_PENDING", "SUBMISSION_UNKNOWN",
+                                     "PROTECTIVE_EXIT_UNKNOWN"])
             )).mappings().all()
         return [dict(row) for row in rows]
 
@@ -271,7 +272,8 @@ class OrderRepository:
             return True
 
     def block_protective_exit_before_dispatch(self, event_id: str, lock_token: str,
-                                               order_id: str, reason: str) -> bool:
+                                               order_id: str, reason: str,
+                                               status: str = "PROTECTIVE_EXIT_BLOCKED") -> bool:
         """Stop a stale protective intent; a fresh position snapshot is required."""
         now = datetime.now(timezone.utc)
         with self.engine.begin() as conn:
@@ -286,7 +288,7 @@ class OrderRepository:
             changed = conn.execute(update(orders).where(
                 orders.c.order_id == order_id,
                 orders.c.status == "PROTECTIVE_EXIT_PENDING",
-            ).values(status="PROTECTIVE_EXIT_BLOCKED", updated_at=now))
+            ).values(status=status, updated_at=now))
             return changed.rowcount == 1
 
     def block_entry_before_dispatch(self, event_id: str, lock_token: str,
