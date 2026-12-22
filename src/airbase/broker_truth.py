@@ -111,14 +111,22 @@ class BrokerTruthReconciler:
                 raise ValueError("Broker account-currency fill notional must be positive.")
             if item["direction"] not in ("BUY", "SELL"):
                 raise ValueError("Broker fill direction is not normalized.")
+        position_instruments = set()
         for item in truth.positions:
             if not item.get("instrument") or item.get("net_quantity") is None:
                 raise ValueError("Broker position snapshot is missing instrument/quantity.")
+            if item["instrument"] in position_instruments:
+                raise ValueError("Duplicate instrument in broker net-position snapshot.")
+            position_instruments.add(item["instrument"])
             Decimal(str(item["net_quantity"]))
+            if item.get("average_entry_price") is not None:
+                Decimal(str(item["average_entry_price"]))
         if not truth.currency or any(value is None for value in (
             truth.balance, truth.equity, truth.available_funds, truth.margin_used
         )):
             raise ValueError("Broker account snapshot is incomplete.")
+        for value in (truth.balance, truth.equity, truth.available_funds, truth.margin_used):
+            Decimal(str(value))
 
         inserted = 0
         fill_order_ids: set[str] = set()
