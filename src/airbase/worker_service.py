@@ -10,6 +10,7 @@ from airbase.broker import SimulatedBroker
 from airbase.database import OrderRepository
 from airbase.outbox import OutboxWorker
 from airbase.reconciliation import BrokerReconciler
+from airbase.safety import DurableRiskStore
 
 
 def main() -> None:
@@ -32,8 +33,9 @@ def main() -> None:
         "inspected": recovery.inspected, "reconciled": recovery.reconciled,
         "unresolved": recovery.unresolved,
     })
+    safety_store = DurableRiskStore(repository.engine)
     worker = OutboxWorker(
-        repository, broker,
+        repository, broker, safety_store=safety_store,
         lease_seconds=int(os.getenv("AIRBASE_OUTBOX_LEASE_SECONDS", "30")),
     )
     try:
