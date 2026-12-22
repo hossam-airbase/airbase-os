@@ -17,6 +17,7 @@ class DispatchReport:
     retried: int
     stale_lease: int
     dead_lettered: int
+    blocked: int = 0
 
 
 class OutboxWorker:
@@ -24,7 +25,7 @@ class OutboxWorker:
 
     def __init__(self, repository, broker, *, lease_seconds: int = 30,
                  max_backoff_seconds: int = 300, max_attempts: int = 10,
-                 before_ack: Callable[[dict], None] | None = None) -> None:
+                 before_ack: Callable[[dict], None] | None = None, safety_store=None) -> None:
         self.repository = repository
         self.broker = broker
         self.lease_seconds = lease_seconds
@@ -33,15 +34,25 @@ class OutboxWorker:
         if lease_seconds <= 0 or max_backoff_seconds <= 0 or max_attempts <= 0:
             raise ValueError("Lease, backoff and retry limits must be positive.")
         self.before_ack = before_ack
+        self.safety_store = safety_store
 
     def run_once(self, limit: int = 20) -> DispatchReport:
         events = self.repository.claim_outbox(limit, self.lease_seconds)
-        acknowledged = retried = stale = dead_lettered = 0
+        acknowledged = retried = stale = dead_lettered = blocked = 0
         for event in events:
             try:
                 if event["event_type"] != "OrderSubmissionRequested":
                     raise ValueError(f"Unsupported outbox event: {event['event_type']}")
-                ack = self.broker.submit_event(event["payload"])
+                payload = event["payload"]
+                if self.safety_store is not None and not self.safety_store.authorize_dispatch(payload):
+                    self.repository.block_entry_before_dispatch(
+                        event["event_id"], event["lock_token"], event["aggregate_id"],
+                        "DURABLE_KILL_SWITCH_ACTIVE")
+                    self.safety_store.release_reservation_for_order(
+                        payload["account_id"], payload["environment"], payload["idempotency_key"])
+                    blocked += 1
+                    continue
+                ack = self.broker.submit_event(payload)
                 if self.before_ack:
                     self.before_ack(event)  # test crash after broker commit, before ack
                 if self.repository.complete_outbox(
@@ -71,12 +82,12 @@ class OutboxWorker:
                     retried += 1
                 else:
                     stale += 1
-        report = DispatchReport(len(events), acknowledged, retried, stale, dead_lettered)
+        report = DispatchReport(len(events), acknowledged, retried, stale, dead_lettered, blocked)
         if events:
             logger.info("Outbox batch completed", extra={
                 "claimed": report.claimed, "acknowledged": report.acknowledged,
                 "retried": report.retried, "stale_lease": report.stale_lease,
-                "dead_lettered": report.dead_lettered,
+                "dead_lettered": report.dead_lettered, "blocked": report.blocked,
             })
         return report
 
