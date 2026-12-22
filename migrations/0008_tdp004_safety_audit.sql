@@ -26,9 +26,9 @@ DROP TRIGGER IF EXISTS trg_safety_audit_no_update ON risk_safety_audit_events;
 CREATE TRIGGER trg_safety_audit_no_update
  BEFORE UPDATE OR DELETE ON risk_safety_audit_events
  FOR EACH ROW EXECUTE FUNCTION airbase_reject_safety_audit_mutation();
-COMMIT;
 
 DROP TRIGGER IF EXISTS trg_safety_audit_no_truncate ON risk_safety_audit_events;
 CREATE TRIGGER trg_safety_audit_no_truncate
  BEFORE TRUNCATE ON risk_safety_audit_events
  FOR EACH STATEMENT EXECUTE FUNCTION airbase_reject_safety_audit_mutation();
+COMMIT;
