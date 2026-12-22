@@ -1,5 +1,9 @@
 """Broker-truth reconciliation for orders with ambiguous local state."""
 from dataclasses import dataclass
+import logging
+
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -24,8 +28,15 @@ class BrokerReconciler:
         rows = self.repository.unresolved_orders()
         reconciled = unresolved = 0
         for row in rows:
-            ack = self.broker.find_by_client_order_id(row["order_id"])
-            if ack is None:
+            try:
+                ack = self.broker.find_by_client_order_id(row["order_id"])
+            except Exception:
+                logger.exception("Broker lookup failed during reconciliation", extra={
+                    "order_id": row["order_id"],
+                })
+                unresolved += 1
+                continue
+            if ack is None or not ack.accepted:
                 unresolved += 1
                 continue
             if self.repository.reconcile_order(row["order_id"], ack.broker_order_id):
