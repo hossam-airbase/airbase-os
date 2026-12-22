@@ -231,8 +231,8 @@ class OrderRepository:
                 return False
             conn.execute(update(orders).where(
                 orders.c.order_id == order_id,
-                orders.c.status == "SUBMISSION_PENDING",
-            ).values(status="SUBMISSION_BLOCKED", updated_at=now))
+                orders.c.status.in_(["SUBMISSION_PENDING", "SUBMISSION_UNKNOWN"]),
+            ).values(status=status, updated_at=now))
             return True
 
     def acknowledge_outbox(self, event_id: str, lock_token: str) -> bool:
