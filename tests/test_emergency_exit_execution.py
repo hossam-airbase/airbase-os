@@ -72,6 +72,16 @@ class EmergencyExitExecutionTests(unittest.TestCase):
         self.assertIsNotNone(ack)
         self.assertTrue(ack.accepted)
 
+    def test_same_protective_exit_idempotency_key_returns_existing_order(self):
+        key = uuid4()
+        first, created = self.executor.request_exit(
+            "acct", "DEMO", "EURUSD", Decimal("1"), "risk breach", key)
+        second, created_again = self.executor.request_exit(
+            "acct", "DEMO", "EURUSD", Decimal("1"), "risk breach", key)
+        self.assertTrue(created)
+        self.assertFalse(created_again)
+        self.assertEqual(first["order_id"], second["order_id"])
+
     def test_stale_position_version_prevents_broker_submission(self):
         row, _ = self.executor.request_exit(
             "acct", "DEMO", "EURUSD", Decimal("1"), "risk breach", uuid4())
@@ -80,7 +90,9 @@ class EmergencyExitExecutionTests(unittest.TestCase):
             self.repository, self.broker, protective_exit_validator=self.guard)
         report = worker.run_once()
         self.assertEqual(report.acknowledged, 0)
-        self.assertEqual(report.retried, 1)
+        self.assertEqual(report.blocked, 1)
+        self.assertEqual(self.repository.get_order(row["order_id"])["status"],
+                         "PROTECTIVE_EXIT_BLOCKED")
         self.assertIsNone(self.broker.find_by_client_order_id(row["order_id"]))
 
 
