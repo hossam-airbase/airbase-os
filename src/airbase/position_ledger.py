@@ -180,6 +180,7 @@ class FillInput:
     currency: str = "USD"
     executed_at: datetime | None = None
     order_id: str | None = None
+    account_notional: Decimal | None = None
 
     def __post_init__(self) -> None:
         if self.environment not in {"DEMO", "LIVE"}:
@@ -190,6 +191,8 @@ class FillInput:
             raise ValueError("Account, instrument and broker fill reference are required.")
         if _decimal(self.quantity) <= 0 or _decimal(self.price) <= 0:
             raise ValueError("Fill quantity and price must be positive.")
+        if self.account_notional is not None and _decimal(self.account_notional) <= 0:
+            raise ValueError("Broker account-currency fill notional must be positive.")
 
 
 
@@ -371,8 +374,8 @@ class PositionLedgerRepository:
         if self.reservation_settlement is not None and fill.order_id is not None:
             self.reservation_settlement.record_fill(
                 fill.account_id, fill.environment, fill.order_id,
-                fill.broker_fill_id, q * price,
-            )
+                fill.broker_fill_id, fill.account_notional,
+            ) if fill.account_notional is not None else None
         return inserted
 
 
