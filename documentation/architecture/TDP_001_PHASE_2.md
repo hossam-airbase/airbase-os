@@ -128,7 +128,7 @@ Apply `migrations/0001_tdp001_phase2_postgresql.sql` with the deployment migrati
 The implementation now includes:
 - An outbox lease (locked_until, lock_token, available_at) with bounded batch claims.
 - PostgreSQL row claims using SELECT FOR UPDATE SKIP LOCKED; this is used specifically for queue-style multi-consumer dispatch, not as a general consistency read. <Cite refs={["turn179038search0","turn179038search3"]}/>
-- Lease-token-conditional acknowledgement and retry scheduling with capped exponential backoff.
+- Lease-token-conditional acknowledgement and retry scheduling with capped exponential backoff. Order status update and outbox acknowledgement commit in the same transaction, and only for the current lease owner.
 - A persistent simulated_broker_orders table uniquely keyed by client_order_id.
 - At-least-once event delivery with idempotent simulator writes. If a process dies after the simulated broker commits but before the outbox acknowledgement, the next worker attempt returns the same simulated broker order.
 - The OMS now persists a risk-approved intent and returns SUBMISSION_PENDING; a separately supervised OutboxWorker performs dispatch. This makes queue ownership and broker I/O explicit.
