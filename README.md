@@ -18,9 +18,9 @@ Airbase is intended to combine quantitative research, reusable indicators and st
 
 ## Development status
 
-The repository is in its foundation phase. The first implementation milestone is a local simulated vertical slice covering persistence, lifecycle, risk gating and idempotent order management.
+The repository is in its foundation phase. TDP-001 Phase 2 adds SQLAlchemy persistence with a PostgreSQL production target, atomic order/outbox writes, payload-aware idempotency, and simulated-broker reconciliation. CI validates SQLite unit tests and a PostgreSQL integration path. This remains a development foundation, not a production trading system.
 
-Planned production foundation:
+Production foundation under development:
 - Python domain/core services; evaluate Rust only where profiling justifies it.
 - PostgreSQL as the production system of record.
 - Event-driven contracts and transactional outbox.
