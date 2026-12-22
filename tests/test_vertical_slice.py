@@ -164,6 +164,31 @@ class VerticalSliceTests(unittest.TestCase):
         self.assertEqual(report.dead_lettered, 1)
         self.assertEqual(self.repository.get_order(str(result.order_id))["status"], "SUBMISSION_UNKNOWN")
         self.assertEqual(self.repository.claim_outbox(), [])
+        reconciliation = self.reconciler.run_once()
+        self.assertEqual(reconciliation.reconciled, 1)
+        self.assertEqual(self.repository.get_order(str(result.order_id))["status"], "ACCEPTED")
+
+    def test_expired_worker_lease_cannot_complete_event(self):
+        self.activate()
+        result = self.oms.submit(self.make_intent())
+        first = self.repository.claim_outbox(1, 30)[0]
+        from datetime import datetime, timedelta, timezone
+        from sqlalchemy import update
+        from airbase.database import outbox
+        with self.repository.engine.begin() as conn:
+            conn.execute(update(outbox).where(
+                outbox.c.event_id == first["event_id"]
+            ).values(locked_until=datetime.now(timezone.utc) - timedelta(seconds=1)))
+        second = self.repository.claim_outbox(1, 30)[0]
+        ack = self.broker.submit_event(second["payload"])
+        self.assertFalse(self.repository.complete_outbox(
+            first["event_id"], first["lock_token"], str(result.order_id),
+            "ACCEPTED", ack.broker_order_id,
+        ))
+        self.assertTrue(self.repository.complete_outbox(
+            second["event_id"], second["lock_token"], str(result.order_id),
+            "ACCEPTED", ack.broker_order_id,
+        ))
 
     def test_outbox_is_committed_with_order:
         self.activate()
