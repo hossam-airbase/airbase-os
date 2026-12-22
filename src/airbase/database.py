@@ -358,7 +358,8 @@ class OrderRepository:
         with self.engine.begin() as conn:
             result = conn.execute(update(orders).where(
                 orders.c.order_id == order_id,
-                orders.c.status.in_(["SUBMISSION_PENDING", "SUBMISSION_UNKNOWN"]),
+                orders.c.status.in_(["SUBMISSION_PENDING", "SUBMISSION_UNKNOWN",
+                                    "PROTECTIVE_EXIT_UNKNOWN"]),
             ).values(
                 status="ACCEPTED", broker_order_id=broker_order_id, updated_at=now,
             ))
