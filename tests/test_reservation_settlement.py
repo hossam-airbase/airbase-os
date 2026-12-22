@@ -30,7 +30,7 @@ class ReservationSettlementTests(unittest.TestCase):
             account_id="acct", environment="DEMO", instrument="EURUSD",
             broker_fill_id="broker-fill-1", direction="BUY",
             quantity=Decimal("0.5"), price=Decimal("1.2"),
-            order_id=self.order_id,
+            order_id=self.order_id, account_notional=Decimal("0.6"),
         )
         self.assertTrue(ledger.record_fill(fill))
         self.assertFalse(ledger.record_fill(fill))
