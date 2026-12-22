@@ -152,15 +152,7 @@ class OrderRepository:
             "reason": request.reason,
         }
         payload["client_order_id"] = payload["order_id"]
-        digest = payload_digest(type("ProtectivePayload", (), {
-            "account_id": payload["account_id"],
-            "environment": type("Env", (), {"value": payload["environment"]})(),
-            "instrument": payload["instrument"],
-            "direction": type("Dir", (), {"value": payload["direction"]})(),
-            "quantity": request.quantity,
-        })())
-        # Include protective semantics and the source position version in the hash.
-        import hashlib
+        # Include reduce-only semantics and the source position version in the hash.
         digest = hashlib.sha256(json.dumps(payload, sort_keys=True,
             separators=(",", ":")).encode()).hexdigest()
         now = datetime.now(timezone.utc)
