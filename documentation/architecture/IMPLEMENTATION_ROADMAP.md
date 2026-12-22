@@ -6,6 +6,7 @@
 |---|---|---|
 | TDP-001 Phase 2 | PostgreSQL schema, durable order/outbox, idempotency, simulated reconciliation | Concurrency and crash-window tests pass |
 | TDP-001 Phase 3 | Leased outbox worker, retry policy, durable broker simulator, lifecycle shutdown barrier | Restart and worker-race tests pass |
+| TDP-001 Phase 2.1 | Leased outbox dispatcher, durable simulated broker, restart and duplicate-delivery recovery | PostgreSQL worker-claim, crash-window and restart tests pass |
 | TDP-002 | Account/instrument snapshots, market-data quality, historical sync | Gap/replay and stale-data tests pass |
 | TDP-003 | Position ledger, fills, fees, financing, realized/unrealized P&L | Broker-vs-ledger reconciliation passes |
 | TDP-004 | Independent risk engine, portfolio exposure, drawdown and kill-switch policies | Property tests and fault injection pass |
