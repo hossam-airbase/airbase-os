@@ -1,0 +1,94 @@
+"""PostgreSQL concurrency and restart tests for the TDP-003 ledger."""
+import os
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from decimal import Decimal
+from uuid import uuid4
+
+POSTGRES_URL = os.getenv("AIRBASE_TEST_POSTGRES_URL")
+
+
+@unittest.skipUnless(POSTGRES_URL, "PostgreSQL integration service is not configured")
+class PostgreSQLPositionLedgerTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import psycopg
+        from pathlib import Path
+        conninfo = POSTGRES_URL.replace("postgresql+psycopg://", "postgresql://")
+        migration_dir = Path(__file__).parents[1] / "migrations"
+        with psycopg.connect(conninfo, autocommit=True) as connection:
+            for name in (
+                "0001_tdp001_phase2_postgresql.sql",
+                "0002_tdp001_durable_simulator.sql",
+                "0003_tdp003_position_ledger.sql",
+            ):
+                connection.execute((migration_dir / name).read_text(), prepare=False)
+
+    def setUp(self):
+        from airbase.database import OrderRepository
+        from airbase.position_ledger import PositionLedgerRepository
+        self.orders = OrderRepository(POSTGRES_URL)
+        self.ledger = PositionLedgerRepository(self.orders.engine)
+        self.account = f"PG-LEDGER-{uuid4()}"
+
+    def tearDown(self):
+        self.orders.close()
+
+    def fill(self, broker_id, quantity="0.1", price="1.1000"):
+        from airbase.position_ledger import FillInput
+        return FillInput(
+            account_id=self.account, environment="DEMO", instrument="EURUSD",
+            broker_fill_id=broker_id, direction="BUY",
+            quantity=Decimal(quantity), price=Decimal(price),
+        )
+
+    def test_concurrent_duplicate_fill_is_ingested_once(self):
+        fill = self.fill(f"F-{uuid4()}", quantity="0.25")
+        with ThreadPoolExecutor(max_workers=12) as pool:
+            outcomes = list(pool.map(lambda _: self.ledger.record_fill(fill), range(12)))
+        self.assertEqual(sum(outcomes), 1)
+        position = self.ledger.get_position(
+            self.account, "DEMO", "EURUSD", Decimal("1.2")
+        )
+        self.assertEqual(position.net_quantity, Decimal("0.25"))
+        self.assertEqual(position.version, 1)
+
+    def test_concurrent_fills_serialize_position_projection(self):
+        fills = [self.fill(f"F-{uuid4()}", price=str(Decimal("1.1000") + Decimal(i) / 10000))
+                 for i in range(12)]
+        with ThreadPoolExecutor(max_workers=12) as pool:
+            outcomes = list(pool.map(self.ledger.record_fill, fills))
+        self.assertTrue(all(outcomes))
+        position = self.ledger.get_position(
+            self.account, "DEMO", "EURUSD", Decimal("1.2")
+        )
+        self.assertEqual(position.net_quantity, Decimal("1.2"))
+        self.assertEqual(position.version, 12)
+        self.assertAlmostEqual(float(position.average_entry_price), 1.10055, places=8)
+
+    def test_projection_survives_repository_restart(self):
+        self.assertTrue(self.ledger.record_fill(self.fill("F-RESTART", "0.4", "1.25")))
+        self.orders.close()
+        from airbase.database import OrderRepository
+        from airbase.position_ledger import PositionLedgerRepository
+        self.orders = OrderRepository(POSTGRES_URL)
+        self.ledger = PositionLedgerRepository(self.orders.engine)
+        position = self.ledger.get_position(
+            self.account, "DEMO", "EURUSD", Decimal("1.30")
+        )
+        self.assertEqual(position.net_quantity, Decimal("0.4"))
+        self.assertEqual(position.average_entry_price, Decimal("1.25"))
+
+    def test_reconciliation_records_broker_only_and_local_only_positions(self):
+        self.ledger.record_fill(self.fill("F-LOCAL", "0.2", "1.1"))
+        from airbase.position_ledger import AccountExposureReconciler
+        result = AccountExposureReconciler(self.ledger).reconcile(
+            self.account, "DEMO",
+            [{"instrument": "GBPUSD", "net_quantity": "0.5"}],
+        )
+        self.assertEqual(result.status, "DRIFT")
+        self.assertEqual(result.discrepancy_count, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
