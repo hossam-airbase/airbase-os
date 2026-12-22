@@ -16,6 +16,7 @@ from sqlalchemy import (
     create_engine, insert, select, update,
 )
 from sqlalchemy.engine import Engine
+from sqlalchemy.pool import StaticPool
 from sqlalchemy.exc import IntegrityError
 
 metadata = MetaData()
@@ -65,7 +66,14 @@ class OrderRepository:
     """SQLAlchemy repository with atomic order + outbox insertion."""
 
     def __init__(self, url: str = "sqlite+pysqlite:///:memory:", engine: Engine | None = None):
-        self.engine = engine or create_engine(url, future=True, pool_pre_ping=True)
+        if engine is not None:
+            self.engine = engine
+        elif url in ("sqlite:///:memory:", "sqlite+pysqlite:///:memory:"):
+            self.engine = create_engine(url, future=True, pool_pre_ping=True,
+                                        connect_args={"check_same_thread": False},
+                                        poolclass=StaticPool)
+        else:
+            self.engine = create_engine(url, future=True, pool_pre_ping=True)
         metadata.create_all(self.engine)
 
     def create_or_get(self, intent: Any, status: str) -> tuple[dict[str, Any], bool]:
