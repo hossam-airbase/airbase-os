@@ -129,6 +129,8 @@ class FillBackedReservationSettlement:
             latest_fill_at = conn.execute(select(func.max(
                 settlements.c.recorded_at
             )).where(settlements.c.order_id == order_id)).scalar_one()
+            if latest_fill_at is None:
+                return False
             run_started = matched_run["started_at"]
             if run_started.tzinfo is None:
                 run_started = run_started.replace(tzinfo=timezone.utc)
