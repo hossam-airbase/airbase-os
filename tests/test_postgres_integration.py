@@ -19,6 +19,7 @@ class PostgreSQLPersistenceTests(unittest.TestCase):
         with psycopg.connect(conninfo, autocommit=True) as connection:
             connection.execute((migration_dir / "0001_tdp001_phase2_postgresql.sql").read_text(), prepare=False)
             connection.execute((migration_dir / "0002_tdp001_durable_simulator.sql").read_text(), prepare=False)
+            connection.execute("TRUNCATE outbox_events, simulated_broker_orders, orders CASCADE")
 
     def setUp(self):
         from airbase.broker import SimulatedBroker
