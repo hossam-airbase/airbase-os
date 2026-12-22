@@ -87,7 +87,8 @@ class EmergencyExitExecutionTests(unittest.TestCase):
         row, _ = self.executor.request_exit(
             "acct", "DEMO", "EURUSD", Decimal("1"), "risk breach", uuid4())
         worker = OutboxWorker(
-            self.repository, object(), protective_exit_validator=self.guard)
+            self.repository, object(), safety_store=DurableRiskStore(self.engine),
+            protective_exit_validator=self.guard)
         report = worker.run_once()
         self.assertEqual(report.blocked, 1)
         self.assertEqual(self.repository.get_order(row["order_id"])["status"],
@@ -142,7 +143,8 @@ class EmergencyExitExecutionTests(unittest.TestCase):
             "acct", "DEMO", "EURUSD", Decimal("1"), "risk breach", uuid4())
         self.position.version += 1
         worker = OutboxWorker(
-            self.repository, self.broker, protective_exit_validator=self.guard)
+            self.repository, self.broker, safety_store=DurableRiskStore(self.engine),
+            protective_exit_validator=self.guard)
         report = worker.run_once()
         self.assertEqual(report.acknowledged, 0)
         self.assertEqual(report.blocked, 1)
