@@ -1,6 +1,6 @@
 # Production identity binding — provider-neutral safety authorization
 
-**Status:** provider-neutral OIDC verifier and Firebase Authentication adapter implemented; production project provisioning, grant administration and API middleware remain deployment work.
+**Status:** provider-neutral OIDC verifier and Firebase Authentication adapter implemented; development Firebase project and Web App provisioned; production project provisioning, grant administration and API middleware remain deployment work.
 
 ## Trust model
 
@@ -43,7 +43,7 @@ Do not infer operator permissions from Google sign-in, verified email, Firebase 
 
 ## Production gates
 
-1. Provision separate Firebase development, test and production projects.
+1. Development project is provisioned; provision separate test and production projects before those environments are used.
 2. Wire FirebaseSafetyAuthorizer or the chosen OIDC adapter into API middleware.
 3. Ensure no endpoint constructs AuthenticatedOperator from request JSON.
 4. Implement administrative grant creation/revocation with immutable audit and DB role separation.
