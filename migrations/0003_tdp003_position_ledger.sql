@@ -61,8 +61,17 @@ CREATE TABLE IF NOT EXISTS account_snapshots (
 CREATE INDEX IF NOT EXISTS ix_account_snapshots_latest
     ON account_snapshots (account_id, environment, captured_at DESC);
 
+CREATE TABLE IF NOT EXISTS broker_position_snapshot_batches (
+    batch_id UUID PRIMARY KEY,
+    account_id VARCHAR(128) NOT NULL,
+    environment VARCHAR(16) NOT NULL,
+    captured_at TIMESTAMPTZ NOT NULL,
+    recorded_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 CREATE TABLE IF NOT EXISTS broker_position_snapshots (
     snapshot_id UUID PRIMARY KEY,
+    batch_id UUID NOT NULL REFERENCES broker_position_snapshot_batches(batch_id),
     account_id VARCHAR(128) NOT NULL,
     environment VARCHAR(16) NOT NULL,
     instrument VARCHAR(64) NOT NULL,
