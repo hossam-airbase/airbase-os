@@ -13,7 +13,7 @@ from typing import Any
 from uuid import uuid4
 
 from sqlalchemy import (
-    JSON, DateTime, Integer, MetaData, Numeric, String, Table, Column,
+    JSON, DateTime, ForeignKey, Integer, MetaData, Numeric, String, Table, Column,
     UniqueConstraint, Uuid, create_engine, insert, select, update,
 )
 from sqlalchemy.dialects.postgresql import JSONB
