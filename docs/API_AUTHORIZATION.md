@@ -46,14 +46,15 @@ A failed audit insert rolls back the grant mutation. A failed authorization prev
 
 ## Bootstrap trust root
 
-The first grant administrator cannot be created through the ordinary grant controller because no administrator grant exists yet. Bootstrap must therefore be a deployment-only, one-time procedure:
+The first grant administrator cannot be created through the ordinary grant controller because no administrator grant exists yet. Bootstrap is implemented by FirstAdminBootstrap and must be run only as a deployment command, never mounted as an API route:
 1. An operator with Google Cloud/Firebase project-owner rights provisions the isolated development project.
 2. A trusted deployment operator verifies the first Firebase identity out-of-band.
-3. A controlled bootstrap command creates the first account-scoped grant and immutable audit event under a separately controlled, one-time bootstrap authorization.
-4. The bootstrap path is disabled permanently after use.
-5. No public signup endpoint, client-side claim, or ordinary API route may bootstrap an administrator.
+3. Supply a high-entropy one-time secret through a protected deployment secret channel; minimum 32 characters. Never commit it or log it.
+4. The bootstrap verifies the Firebase token and exact configured project, then atomically inserts four account-scoped grants (identity grant create/revoke and kill-switch activate/deactivate) and four immutable audit events.
+5. A singleton database marker makes bootstrap one-time, including after all grants are later revoked. Failed transactions roll back the marker and all grants.
+6. The bootstrap path is never exposed as an HTTP route.
 
-Do not hand-edit a grant row without a corresponding immutable audit record. The bootstrap command and one-time state marker are a remaining implementation/deployment gate; no initial admin is seeded by this PR.
+The first owner is scoped to the explicitly supplied account and environment. Bootstrap does not grant order placement, LIVE entry authorization, or position-management authority. Do not hand-edit grant rows without immutable audit records.
 
 ## Database privileges
 
