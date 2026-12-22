@@ -108,4 +108,42 @@ CREATE TABLE IF NOT EXISTS reconciliation_discrepancies (
 CREATE INDEX IF NOT EXISTS ix_reconciliation_open
     ON reconciliation_discrepancies (account_id, environment, status);
 
+
+-- Source facts are append-only. Projection tables remain rebuildable/mutable.
+CREATE OR REPLACE FUNCTION airbase_reject_ledger_mutation()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $
+BEGIN
+    RAISE EXCEPTION 'Airbase ledger table % is append-only; % is prohibited',
+        TG_TABLE_NAME, TG_OP;
+END;
+$;
+
+DROP TRIGGER IF EXISTS trg_fills_immutable ON fills;
+CREATE TRIGGER trg_fills_immutable
+    BEFORE UPDATE OR DELETE ON fills
+    FOR EACH ROW EXECUTE FUNCTION airbase_reject_ledger_mutation();
+
+DROP TRIGGER IF EXISTS trg_position_events_immutable ON position_events;
+CREATE TRIGGER trg_position_events_immutable
+    BEFORE UPDATE OR DELETE ON position_events
+    FOR EACH ROW EXECUTE FUNCTION airbase_reject_ledger_mutation();
+
+DROP TRIGGER IF EXISTS trg_account_snapshots_immutable ON account_snapshots;
+CREATE TRIGGER trg_account_snapshots_immutable
+    BEFORE UPDATE OR DELETE ON account_snapshots
+    FOR EACH ROW EXECUTE FUNCTION airbase_reject_ledger_mutation();
+
+DROP TRIGGER IF EXISTS trg_broker_position_batches_immutable ON broker_position_snapshot_batches;
+CREATE TRIGGER trg_broker_position_batches_immutable
+    BEFORE UPDATE OR DELETE ON broker_position_snapshot_batches
+    FOR EACH ROW EXECUTE FUNCTION airbase_reject_ledger_mutation();
+
+DROP TRIGGER IF EXISTS trg_broker_positions_immutable ON broker_position_snapshots;
+CREATE TRIGGER trg_broker_positions_immutable
+    BEFORE UPDATE OR DELETE ON broker_position_snapshots
+    FOR EACH ROW EXECUTE FUNCTION airbase_reject_ledger_mutation();
+
+
 COMMIT;
