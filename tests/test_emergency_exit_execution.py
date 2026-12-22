@@ -4,7 +4,7 @@ from decimal import Decimal
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from sqlalchemy import create_engine, update
+from sqlalchemy import create_engine, update, select
 
 from airbase.broker import SimulatedBroker
 from airbase.database import OrderRepository, outbox
@@ -13,6 +13,7 @@ from airbase.emergency_exit import (
     EmergencyExitDispatchGuard, EmergencyExitExecutor, EmergencyExitPolicy,
 )
 from airbase.outbox import OutboxWorker
+from airbase.reconciliation import BrokerReconciler
 from airbase.safety import DurableRiskStore
 from airbase.safety_audit import AuditedSafetyController, AuthenticatedOperator
 
@@ -137,6 +138,31 @@ class EmergencyExitExecutionTests(unittest.TestCase):
         self.assertEqual(second_report.acknowledged, 1)
         self.assertEqual(len(self.broker.list_orders()), 1)
         self.assertEqual(self.repository.get_order(row["order_id"])["status"], "ACCEPTED")
+
+    def test_ambiguous_protective_dispatch_is_not_resubmitted_and_reconciles_later(self):
+        row, _ = self.executor.request_exit(
+            "acct", "DEMO", "EURUSD", Decimal("1"), "risk breach", uuid4())
+        with self.engine.connect() as conn:
+            event = conn.execute(select(outbox).where(
+                outbox.c.aggregate_id == row["order_id"]
+            )).mappings().one()
+        safety = DurableRiskStore(self.engine)
+        self.assertEqual(safety.authorize_protective_dispatch(event["payload"]), "AUTHORIZED")
+        worker = OutboxWorker(
+            self.repository, self.broker, safety_store=safety,
+            protective_exit_validator=self.guard)
+        report = worker.run_once()
+        self.assertEqual(report.blocked, 1)
+        self.assertEqual(self.repository.get_order(row["order_id"])["status"],
+                         "PROTECTIVE_EXIT_UNKNOWN")
+        self.assertEqual(self.broker.list_orders(), {})
+
+        # Simulate a late broker visibility response for the already in-flight request.
+        self.broker.submit_reduce_only_exit(event["payload"])
+        reconciled = BrokerReconciler(self.repository, self.broker).run_once()
+        self.assertEqual(reconciled.reconciled, 1)
+        self.assertEqual(self.repository.get_order(row["order_id"])["status"], "ACCEPTED")
+        self.assertEqual(len(self.broker.list_orders()), 1)
 
     def test_stale_position_version_prevents_broker_submission(self):
         row, _ = self.executor.request_exit(
