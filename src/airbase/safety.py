@@ -121,18 +121,33 @@ class DurableRiskStore:
             active=conn.execute(select(kill_switches.c.active).where(
                 kill_switches.c.account_id==account_id,
                 kill_switches.c.environment==environment)).scalar_one_or_none()=="true"
+            hold=conn.execute(select(reservations).where(
+                reservations.c.account_id==account_id,
+                reservations.c.environment==environment,
+                reservations.c.idempotency_key==key)).mappings().first()
+            expired_or_inactive=False
+            if not active and hold is not None:
+                if hold["status"]=="ACTIVE" and _as_utc(hold["expires_at"])<=now:
+                    conn.execute(update(reservations).where(
+                        reservations.c.reservation_id==hold["reservation_id"]
+                    ).values(status="EXPIRED"))
+                    expired_or_inactive=True
+                elif hold["status"]!="ACTIVE":
+                    expired_or_inactive=True
+            decision=("BLOCKED" if active else
+                      "BLOCKED_RESERVATION" if expired_or_inactive else "AUTHORIZED")
+            reason=("DURABLE_KILL_SWITCH_ACTIVE" if active else
+                    "EXPOSURE_RESERVATION_EXPIRED_OR_INACTIVE" if expired_or_inactive else
+                    "PRE_DISPATCH_CHECK_PASSED")
             conn.execute(insert(dispatch_fences).values(
                 account_id=account_id,environment=environment,idempotency_key=key,
-                decision="BLOCKED" if active else "AUTHORIZED",decided_at=now,
-                reason="DURABLE_KILL_SWITCH_ACTIVE" if active else "PRE_DISPATCH_CHECK_PASSED"))
-            if not active:
+                decision=decision,decided_at=now,reason=reason))
+            if decision=="AUTHORIZED" and hold is not None:
                 conn.execute(update(reservations).where(
-                    reservations.c.account_id==account_id,
-                    reservations.c.environment==environment,
-                    reservations.c.idempotency_key==key,
+                    reservations.c.reservation_id==hold["reservation_id"],
                     reservations.c.status=="ACTIVE").values(
                         status="SUBMITTING", order_id=payload["order_id"]))
-            return "BLOCKED" if active else "AUTHORIZED"
+            return decision
 
     def release_reservation_for_order(self, account_id, environment, idempotency_key):
         with self.engine.begin() as conn:
