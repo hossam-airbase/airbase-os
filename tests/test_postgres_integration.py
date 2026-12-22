@@ -56,6 +56,7 @@ class PostgreSQLPersistenceTests(unittest.TestCase):
             results = list(pool.map(lambda _: self.oms.submit(intent), range(12)))
         self.assertEqual(len({r.order_id for r in results}), 1)
         self.assertEqual(len(self.repository.pending_outbox()), 1)
+        self.assertEqual(self.worker.run_once(limit=5).acknowledged, 1)
 
     def test_workers_claim_distinct_events(self):
         account = f"PG-SIM-{uuid4()}"
