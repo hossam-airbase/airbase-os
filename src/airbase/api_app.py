@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from typing import Callable, Optional
+from typing import Optional
 
 from airbase.api_auth import AirbaseAuthenticationMiddleware, RoutePolicyResolver
 from airbase.firebase_authorizer import FirebaseTokenVerifier
