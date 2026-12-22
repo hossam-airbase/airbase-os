@@ -11,6 +11,9 @@ from airbase.broker_truth import BrokerAccountTruth, BrokerTruthReconciler
 from airbase.position_ledger import AccountExposureReconciler, PositionLedgerRepository
 from airbase.reservation_settlement import FillBackedReservationSettlement
 from airbase.safety import DurableRiskStore, reservations
+from airbase.database import OrderRepository
+from airbase.domain import Direction
+from airbase.emergency_exit import EmergencyExitRequest
 
 
 class FakeBrokerTruth:
@@ -121,6 +124,49 @@ class BrokerTruthReconciliationTests(unittest.TestCase):
             status = conn.execute(select(reservations.c.status).where(
                 reservations.c.reservation_id == self.reservation_id)).scalar_one()
         self.assertEqual(status, "ACTIVE")
+
+    def test_protective_exit_status_closes_only_after_authoritative_fill_and_position_snapshot(self):
+        self.ledger.record_fill(__import__("airbase.position_ledger", fromlist=["FillInput"]).FillInput(
+            account_id=self.account, environment="DEMO", instrument="EURUSD",
+            broker_fill_id="seed-long", direction="BUY", quantity=Decimal("1"),
+            price=Decimal("1.1"),
+        ))
+        position = self.ledger.get_position(self.account, "DEMO", "EURUSD", Decimal("1.1"))
+        orders = OrderRepository(engine=self.engine)
+        request = EmergencyExitRequest(
+            account_id=self.account, environment="DEMO", instrument="EURUSD",
+            direction=Direction.SELL, quantity=Decimal("1"),
+            position_version=position.version, idempotency_key=uuid4(),
+            reduce_only=True, reason="emergency exit",
+            position_quantity=Decimal("1"),
+        )
+        order, created = orders.create_protective_exit(request)
+        self.assertTrue(created)
+        fill = {
+            "account_id": self.account, "environment": "DEMO",
+            "instrument": "EURUSD", "broker_fill_id": "exit-fill-1",
+            "order_id": order["order_id"], "direction": "SELL",
+            "quantity": "1", "price": "1.09", "account_notional": "109000",
+            "currency": "USD",
+        }
+        truth = self.truth(
+            fills=[fill],
+            orders=[{"account_id": self.account, "environment": "DEMO",
+                     "client_order_id": order["order_id"], "broker_order_id": "BROKER-EXIT-1",
+                     "status": "FILLED"}],
+            positions=[],
+        )
+        reconciler = BrokerTruthReconciler(
+            FakeBrokerTruth(truth), self.ledger, self.settlement, self.exposure,
+            order_repository=orders,
+        )
+        report = reconciler.reconcile_account(self.account, "DEMO")
+        self.assertEqual(report.position_status, "MATCHED")
+        self.assertEqual(report.orders_updated, 1)
+        self.assertEqual(orders.get_order(order["order_id"])["status"],
+                         "PROTECTIVE_EXIT_FILLED")
+        self.assertEqual(self.ledger.list_positions(self.account, "DEMO"), [])
+        orders.close()
 
     def test_scope_mismatch_rejected_before_mutation(self):
         truth = self.truth()
