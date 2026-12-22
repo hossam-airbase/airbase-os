@@ -40,14 +40,11 @@ class OutboxWorker:
                 ack = self.broker.submit_event(event["payload"])
                 if self.before_ack:
                     self.before_ack(event)  # test crash after broker commit, before ack
-                self.repository.update_status(
-                    event["aggregate_id"],
+                if self.repository.complete_outbox(
+                    event["event_id"], event["lock_token"], event["aggregate_id"],
                     OrderStatus.ACCEPTED.value if ack.accepted
                     else OrderStatus.SUBMISSION_UNKNOWN.value,
                     ack.broker_order_id,
-                )
-                if self.repository.acknowledge_outbox(
-                    event["event_id"], event["lock_token"]
                 ):
                     acknowledged += 1
                 else:
