@@ -1,14 +1,14 @@
-"""Durable order and outbox persistence.
+"""Durable order, outbox and simulator persistence.
 
-PostgreSQL is the production target. SQLite is for deterministic local tests only.
-Broker/network calls must never occur inside these database transactions.
+PostgreSQL is the production target. SQLite is used for local tests only.
+Remote broker calls are always made outside database transactions.
 """
 from __future__ import annotations
 
 import hashlib
 import json
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import uuid4
 
@@ -22,6 +22,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.pool import StaticPool
 
 metadata = MetaData()
+json_type = JSON().with_variant(JSONB(), "postgresql")
 
 orders = Table(
     "orders", metadata,
@@ -37,10 +38,8 @@ orders = Table(
     Column("broker_order_id", String(128)),
     Column("created_at", DateTime(timezone=True), nullable=False),
     Column("updated_at", DateTime(timezone=True), nullable=False),
-    UniqueConstraint(
-        "account_id", "environment", "idempotency_key",
-        name="uq_orders_account_environment_idempotency",
-    ),
+    UniqueConstraint("account_id", "environment", "idempotency_key",
+                     name="uq_orders_account_environment_idempotency"),
 )
 
 outbox = Table(
@@ -48,10 +47,26 @@ outbox = Table(
     Column("event_id", Uuid(as_uuid=False), primary_key=True),
     Column("aggregate_id", Uuid(as_uuid=False), ForeignKey("orders.order_id"), nullable=False),
     Column("event_type", String(128), nullable=False),
-    Column("payload", JSON().with_variant(JSONB(), "postgresql"), nullable=False),
+    Column("payload", json_type, nullable=False),
     Column("created_at", DateTime(timezone=True), nullable=False),
     Column("published_at", DateTime(timezone=True)),
     Column("attempts", Integer, nullable=False, default=0),
+    Column("available_at", DateTime(timezone=True), nullable=False),
+    Column("locked_until", DateTime(timezone=True)),
+    Column("lock_token", Uuid(as_uuid=False)),
+)
+
+simulated_broker_orders = Table(
+    "simulated_broker_orders", metadata,
+    Column("broker_order_id", String(128), primary_key=True),
+    Column("client_order_id", String(36), nullable=False, unique=True),
+    Column("account_id", String(128), nullable=False),
+    Column("environment", String(16), nullable=False),
+    Column("instrument", String(64), nullable=False),
+    Column("direction", String(8), nullable=False),
+    Column("quantity", Numeric(28, 12), nullable=False),
+    Column("accepted", Integer, nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
 )
 
 def canonical_payload(intent: Any) -> dict[str, str]:
@@ -68,7 +83,7 @@ def payload_digest(payload: dict[str, str]) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 class OrderRepository:
-    """SQLAlchemy repository with atomic order + outbox insertion."""
+    """Atomic order/outbox repository plus leased outbox operations."""
 
     def __init__(self, url: str | None = None, engine: Engine | None = None):
         url = url or os.getenv("AIRBASE_DATABASE_URL", "sqlite+pysqlite:///:memory:")
@@ -80,7 +95,8 @@ class OrderRepository:
                 connect_args={"check_same_thread": False}, poolclass=StaticPool,
             )
         else:
-            self.engine = create_engine(url, future=True, pool_pre_ping=True)
+            self.engine = create_engine(url, future=True, pool_pre_ping=True,
+                                       pool_size=10, max_overflow=10)
         metadata.create_all(self.engine)
 
     def create_or_get(self, intent: Any, status: str) -> tuple[dict[str, Any], bool]:
@@ -89,14 +105,9 @@ class OrderRepository:
         order_id = str(uuid4())
         now = datetime.now(timezone.utc)
         row = {
-            "order_id": order_id,
-            "idempotency_key": str(intent.idempotency_key),
-            "payload_hash": digest,
-            **payload,
-            "status": status,
-            "broker_order_id": None,
-            "created_at": now,
-            "updated_at": now,
+            "order_id": order_id, "idempotency_key": str(intent.idempotency_key),
+            "payload_hash": digest, **payload, "status": status,
+            "broker_order_id": None, "created_at": now, "updated_at": now,
         }
         try:
             with self.engine.begin() as conn:
@@ -104,15 +115,13 @@ class OrderRepository:
                 conn.execute(insert(outbox).values(
                     event_id=str(uuid4()), aggregate_id=order_id,
                     event_type="OrderSubmissionRequested",
-                    payload={
-                        "order_id": order_id, "client_order_id": order_id,
-                        "idempotency_key": str(intent.idempotency_key), **payload,
-                    },
+                    payload={"order_id": order_id, "client_order_id": order_id,
+                             "idempotency_key": str(intent.idempotency_key), **payload},
                     created_at=now, published_at=None, attempts=0,
+                    available_at=now, locked_until=None, lock_token=None,
                 ))
             return row, True
         except IntegrityError:
-            # Unique constraint is the concurrency arbiter. Read after rollback.
             existing = self.get_by_key(
                 intent.account_id, intent.environment.value, str(intent.idempotency_key)
             )
@@ -143,9 +152,7 @@ class OrderRepository:
     def update_status(self, order_id: str, status: str,
                       broker_order_id: str | None = None) -> None:
         with self.engine.begin() as conn:
-            conn.execute(update(orders).where(
-                orders.c.order_id == order_id
-            ).values(
+            conn.execute(update(orders).where(orders.c.order_id == order_id).values(
                 status=status, broker_order_id=broker_order_id,
                 updated_at=datetime.now(timezone.utc),
             ))
@@ -157,19 +164,64 @@ class OrderRepository:
             )).mappings().all()
         return [dict(row) for row in rows]
 
+    def claim_outbox(self, limit: int = 20, lease_seconds: int = 30) -> list[dict[str, Any]]:
+        """Atomically lease due events. PostgreSQL workers skip rows leased by peers."""
+        now = datetime.now(timezone.utc)
+        token = str(uuid4())
+        with self.engine.begin() as conn:
+            stmt = select(outbox).where(
+                outbox.c.published_at.is_(None),
+                outbox.c.available_at <= now,
+                (outbox.c.locked_until.is_(None) | (outbox.c.locked_until < now)),
+            ).order_by(outbox.c.created_at).limit(limit)
+            if self.engine.dialect.name == "postgresql":
+                stmt = stmt.with_for_update(skip_locked=True)
+            candidates = conn.execute(stmt).mappings().all()
+            claimed = []
+            for candidate in candidates:
+                result = conn.execute(update(outbox).where(
+                    outbox.c.event_id == candidate["event_id"],
+                    outbox.c.published_at.is_(None),
+                    (outbox.c.locked_until.is_(None) | (outbox.c.locked_until < now)),
+                ).values(
+                    locked_until=now + timedelta(seconds=lease_seconds),
+                    lock_token=token,
+                    attempts=outbox.c.attempts + 1,
+                ).returning(outbox))
+                row = result.mappings().first()
+                if row:
+                    claimed.append(dict(row))
+        return claimed
+
+    def acknowledge_outbox(self, event_id: str, lock_token: str) -> bool:
+        now = datetime.now(timezone.utc)
+        with self.engine.begin() as conn:
+            result = conn.execute(update(outbox).where(
+                outbox.c.event_id == event_id,
+                outbox.c.lock_token == lock_token,
+                outbox.c.published_at.is_(None),
+            ).values(published_at=now, locked_until=None, lock_token=None))
+            return result.rowcount == 1
+
+    def retry_outbox(self, event_id: str, lock_token: str, delay_seconds: int) -> bool:
+        now = datetime.now(timezone.utc)
+        with self.engine.begin() as conn:
+            result = conn.execute(update(outbox).where(
+                outbox.c.event_id == event_id,
+                outbox.c.lock_token == lock_token,
+                outbox.c.published_at.is_(None),
+            ).values(
+                available_at=now + timedelta(seconds=delay_seconds),
+                locked_until=None, lock_token=None,
+            ))
+            return result.rowcount == 1
+
     def pending_outbox(self, limit: int = 100) -> list[dict[str, Any]]:
         with self.engine.connect() as conn:
             rows = conn.execute(select(outbox).where(
                 outbox.c.published_at.is_(None)
             ).order_by(outbox.c.created_at).limit(limit)).mappings().all()
         return [dict(row) for row in rows]
-
-    def mark_outbox_published(self, order_id: str) -> None:
-        with self.engine.begin() as conn:
-            conn.execute(update(outbox).where(
-                outbox.c.aggregate_id == order_id,
-                outbox.c.published_at.is_(None),
-            ).values(published_at=datetime.now(timezone.utc)))
 
     def close(self) -> None:
         self.engine.dispose()
