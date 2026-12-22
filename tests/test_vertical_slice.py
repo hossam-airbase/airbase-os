@@ -10,6 +10,7 @@ from airbase.database import IdempotencyConflict, OrderRepository
 from airbase.domain import Direction, Environment, PlatformState, TradeIntent
 from airbase.lifecycle import LifecycleManager
 from airbase.oms import OrderManagementSystem
+from airbase.outbox import OutboxWorker
 from airbase.risk import RiskGate, RiskPolicy
 
 
@@ -18,12 +19,14 @@ class VerticalSliceTests(unittest.TestCase):
         self.lifecycle = LifecycleManager()
         self.temp_dir = tempfile.TemporaryDirectory()
         db_path = Path(self.temp_dir.name) / "airbase-test.db"
-        self.repository = OrderRepository(f"sqlite+pysqlite:///{db_path}")
-        self.broker = SimulatedBroker()
+        self.db_url = f"sqlite+pysqlite:///{db_path}"
+        self.repository = OrderRepository(self.db_url)
+        self.broker = SimulatedBroker(self.repository)
         self.risk = RiskGate(RiskPolicy(max_order_quantity=Decimal("1")))
         self.oms = OrderManagementSystem(
-            self.repository, self.broker, self.risk, lambda: self.lifecycle.state
+            self.repository, self.risk, lambda: self.lifecycle.state
         )
+        self.worker = OutboxWorker(self.repository, self.broker)
 
     def tearDown(self):
         self.repository.close()
@@ -50,19 +53,19 @@ class VerticalSliceTests(unittest.TestCase):
         self.lifecycle.start()
         with self.assertRaises(PermissionError):
             self.oms.submit(self.make_intent())
-        self.assertEqual(self.broker.submission_count, 0)
+        self.assertEqual(len(self.broker.list_orders()), 0)
 
     def test_stale_market_data_rejected(self):
         self.activate()
         with self.assertRaises(PermissionError):
             self.oms.submit(self.make_intent(market_data_fresh=False))
-        self.assertEqual(self.broker.submission_count, 0)
+        self.assertEqual(len(self.broker.list_orders()), 0)
 
     def test_quantity_limit_rejected(self):
         self.activate()
         with self.assertRaises(PermissionError):
             self.oms.submit(self.make_intent(quantity=Decimal("2")))
-        self.assertEqual(self.broker.submission_count, 0)
+        self.assertEqual(len(self.broker.list_orders()), 0)
 
     def test_idempotency_replay(self):
         self.activate()
@@ -70,12 +73,14 @@ class VerticalSliceTests(unittest.TestCase):
         first = self.oms.submit(intent)
         second = self.oms.submit(intent)
         self.assertEqual(first.order_id, second.order_id)
-        self.assertEqual(self.broker.submission_count, 1)
+        self.assertEqual(self.worker.run_once().acknowledged, 1)
+        self.assertEqual(len(self.broker.list_orders()), 1)
 
     def test_idempotent_replay_survives_lifecycle_stop(self):
         self.activate()
         intent = self.make_intent()
         first = self.oms.submit(intent)
+        self.worker.run_once()
         self.lifecycle.stop()
         second = self.oms.submit(intent)
         self.assertEqual(first.order_id, second.order_id)
@@ -88,13 +93,13 @@ class VerticalSliceTests(unittest.TestCase):
             self.oms.submit(self.make_intent(
                 idempotency_key=key, quantity=Decimal("0.2")
             ))
-        self.assertEqual(self.broker.submission_count, 1)
+        self.assertEqual(len(self.broker.list_orders()), 0)
 
     def test_live_disabled(self):
         self.activate()
         with self.assertRaises(PermissionError):
             self.oms.submit(self.make_intent(environment=Environment.LIVE))
-        self.assertEqual(self.broker.submission_count, 0)
+        self.assertEqual(len(self.broker.list_orders()), 0)
 
     def test_concurrent_duplicate_submission(self):
         self.activate()
@@ -102,25 +107,42 @@ class VerticalSliceTests(unittest.TestCase):
         with ThreadPoolExecutor(max_workers=8) as pool:
             results = list(pool.map(lambda _: self.oms.submit(intent), range(8)))
         self.assertEqual(len({result.order_id for result in results}), 1)
-        self.assertEqual(self.broker.submission_count, 1)
+        self.assertEqual(len(self.repository.pending_outbox()), 1)
 
-    def test_unknown_submission_reconciles_without_resubmit(self):
+    def test_crash_after_simulator_commit_replays_same_broker_order(self):
         self.activate()
-        intent = self.make_intent()
-        original_submit = self.broker.submit
+        result = self.oms.submit(self.make_intent())
+        def crash(_event):
+            raise RuntimeError("process died after broker commit")
+        crashed_worker = OutboxWorker(
+            self.repository, self.broker, before_ack=crash
+        )
+        report = crashed_worker.run_once()
+        self.assertEqual(report.retried, 1)
+        broker_orders_before = self.broker.list_orders()
+        self.assertEqual(len(broker_orders_before), 1)
 
-        def accept_then_timeout(value, client_order_id):
-            original_submit(value, client_order_id)
-            raise TimeoutError("simulated lost acknowledgement")
+        # Expire lease as if the process stopped and the lease elapsed.
+        from datetime import datetime, timedelta, timezone
+        from sqlalchemy import update
+        from airbase.database import outbox
+        with self.repository.engine.begin() as conn:
+            conn.execute(update(outbox).values(
+                locked_until=datetime.now(timezone.utc) - timedelta(seconds=1)
+            ))
+        report = self.worker.run_once()
+        self.assertEqual(report.acknowledged, 1)
+        self.assertEqual(self.broker.list_orders(), broker_orders_before)
+        self.assertEqual(self.repository.get_order(str(result.order_id))["status"], "ACCEPTED")
 
-        self.broker.submit = accept_then_timeout
-        result = self.oms.submit(intent)
-        self.assertEqual(result.status.value, "SUBMISSION_UNKNOWN")
-        self.broker.submit = original_submit
-        reconciled = self.oms.reconcile()
-        self.assertEqual(len(reconciled), 1)
-        self.assertEqual(reconciled[0].status.value, "ACCEPTED")
-        self.assertEqual(self.broker.submission_count, 1)
+    def test_outbox_worker_retry_then_dispatch(self):
+        self.activate()
+        self.oms.submit(self.make_intent())
+        def fail(_event):
+            raise RuntimeError("injected failure")
+        report = OutboxWorker(self.repository, self.broker, before_ack=fail).run_once()
+        self.assertEqual(report.retried, 1)
+        self.assertEqual(len(self.broker.list_orders()), 1)
 
     def test_outbox_is_committed_with_order(self):
         self.activate()
