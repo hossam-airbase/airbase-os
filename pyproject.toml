@@ -4,13 +4,14 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "airbase-os"
-version = "0.1.0"
+version = "0.2.0"
 description = "Risk-first event-driven automated trading system foundation"
 requires-python = ">=3.11"
 license = { text = "Apache-2.0" }
-dependencies = []
+dependencies = ["SQLAlchemy>=2.0,<3.0"]
 
 [project.optional-dependencies]
+postgres = ["psycopg[binary]>=3.2,<4.0"]
 dev = ["ruff>=0.6", "mypy>=1.11"]
 
 [tool.setuptools.packages.find]
