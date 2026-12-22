@@ -1,0 +1,88 @@
+import unittest
+from dataclasses import dataclass
+from decimal import Decimal
+from uuid import uuid4
+
+from sqlalchemy import create_engine
+
+from airbase.broker import SimulatedBroker
+from airbase.database import OrderRepository
+from airbase.domain import Direction
+from airbase.emergency_exit import (
+    EmergencyExitDispatchGuard, EmergencyExitExecutor, EmergencyExitPolicy,
+)
+from airbase.outbox import OutboxWorker
+from airbase.safety import DurableRiskStore
+from airbase.safety_audit import AuditedSafetyController, AuthenticatedOperator
+
+
+@dataclass
+class Position:
+    account_id: str = "acct"
+    environment: str = "DEMO"
+    instrument: str = "EURUSD"
+    net_quantity: Decimal = Decimal("2")
+    version: int = 3
+
+
+class Authorizer:
+    def authorize(self, credential, permission, account_id, environment):
+        if credential != "trusted":
+            raise PermissionError("invalid operator session")
+        return AuthenticatedOperator("operator", "test-issuer", "session")
+
+
+class EmergencyExitExecutionTests(unittest.TestCase):
+    def setUp(self):
+        self.engine = create_engine("sqlite+pysqlite:///:memory:", future=True,
+            connect_args={"check_same_thread": False})
+        self.repository = OrderRepository(engine=self.engine)
+        self.broker = SimulatedBroker(self.repository)
+        self.position = Position()
+        self.context = {
+            "broker_connected": True, "reconciliation_status": "MATCHED",
+            "quote_age_seconds": 0.1, "max_quote_age_seconds": 2.0,
+        }
+        self.policy = EmergencyExitPolicy()
+        lookup = lambda account, env, instrument: self.position
+        context = lambda account, env, instrument: self.context
+        self.executor = EmergencyExitExecutor(
+            self.repository, self.policy, lookup, context)
+        self.guard = EmergencyExitDispatchGuard(self.policy, lookup, context)
+
+    def tearDown(self):
+        self.repository.close()
+
+    def test_protective_exit_dispatches_through_outbox_even_when_entry_kill_switch_active(self):
+        AuditedSafetyController(self.engine, Authorizer()).set_kill_switch(
+            "acct", "DEMO", True, "stop new entries", "trusted")
+        row, created = self.executor.request_exit(
+            "acct", "DEMO", "EURUSD", Decimal("1"), "emergency drawdown",
+            uuid4())
+        self.assertTrue(created)
+        worker = OutboxWorker(
+            self.repository, self.broker,
+            safety_store=DurableRiskStore(self.engine),
+            protective_exit_validator=self.guard,
+        )
+        report = worker.run_once()
+        self.assertEqual(report.acknowledged, 1)
+        self.assertEqual(self.repository.get_order(row["order_id"])["status"], "ACCEPTED")
+        ack = self.broker.find_by_client_order_id(row["order_id"])
+        self.assertIsNotNone(ack)
+        self.assertTrue(ack.accepted)
+
+    def test_stale_position_version_prevents_broker_submission(self):
+        row, _ = self.executor.request_exit(
+            "acct", "DEMO", "EURUSD", Decimal("1"), "risk breach", uuid4())
+        self.position.version += 1
+        worker = OutboxWorker(
+            self.repository, self.broker, protective_exit_validator=self.guard)
+        report = worker.run_once()
+        self.assertEqual(report.acknowledged, 0)
+        self.assertEqual(report.retried, 1)
+        self.assertIsNone(self.broker.find_by_client_order_id(row["order_id"]))
+
+
+if __name__ == "__main__":
+    unittest.main()
