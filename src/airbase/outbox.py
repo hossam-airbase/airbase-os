@@ -73,6 +73,8 @@ class OutboxWorker:
                     unsupported = (
                         "PROTECTIVE_EXIT_VALIDATOR_NOT_CONFIGURED"
                         if self.protective_exit_validator is None else
+                        "DURABLE_PROTECTIVE_EXIT_FENCE_REQUIRED"
+                        if self.safety_store is None else
                         "BROKER_REDUCE_ONLY_EXIT_NOT_SUPPORTED"
                         if not hasattr(self.broker, "submit_reduce_only_exit") else None
                     )
@@ -97,7 +99,29 @@ class OutboxWorker:
                         else:
                             stale += 1
                         continue
-                    ack = self.broker.submit_reduce_only_exit(payload)
+                    dispatch_decision = self.safety_store.authorize_protective_dispatch(payload)
+                    if dispatch_decision == "UNCERTAIN":
+                        # A prior worker may have reached the broker. Never repeat an
+                        # ambiguous protective submission without broker idempotency proof.
+                        if not hasattr(self.broker, "find_by_client_order_id"):
+                            found = None
+                        else:
+                            found = self.broker.find_by_client_order_id(payload["client_order_id"])
+                        if found is None:
+                            if self.repository.block_protective_exit_before_dispatch(
+                                event["event_id"], event["lock_token"], event["aggregate_id"],
+                                "PRIOR_PROTECTIVE_DISPATCH_UNCERTAIN",
+                                status="PROTECTIVE_EXIT_UNKNOWN",
+                            ):
+                                blocked += 1
+                            else:
+                                stale += 1
+                            continue
+                        ack = found
+                    elif dispatch_decision == "AUTHORIZED":
+                        ack = self.broker.submit_reduce_only_exit(payload)
+                    else:
+                        raise PermissionError("PROTECTIVE_EXIT_DISPATCH_NOT_AUTHORIZED")
                 else:
                     raise ValueError(f"Unsupported outbox event: {event_type}")
                 if self.before_ack:
