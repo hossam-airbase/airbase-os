@@ -46,7 +46,7 @@ orders = Table(
 outbox = Table(
     "outbox_events", metadata,
     Column("event_id", Uuid(as_uuid=False), primary_key=True),
-    Column("aggregate_id", Uuid(as_uuid=False), nullable=False),
+    Column("aggregate_id", Uuid(as_uuid=False), ForeignKey("orders.order_id"), nullable=False),
     Column("event_type", String(128), nullable=False),
     Column("payload", JSON().with_variant(JSONB(), "postgresql"), nullable=False),
     Column("created_at", DateTime(timezone=True), nullable=False),
