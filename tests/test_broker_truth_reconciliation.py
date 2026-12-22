@@ -45,6 +45,7 @@ class BrokerTruthReconciliationTests(unittest.TestCase):
             orders=orders or [], fills=fills or [], positions=positions or [],
             currency="USD", balance=Decimal("10000"), equity=Decimal("10000"),
             available_funds=Decimal("9000"), margin_used=Decimal("1000"),
+            orders_complete=True, fills_complete=True, positions_complete=True,
         )
 
     def reconciler(self, truth):
@@ -115,6 +116,7 @@ class BrokerTruthReconciliationTests(unittest.TestCase):
             captured_at=truth.captured_at, orders=[], fills=[], positions=[],
             currency="USD", balance=Decimal("1"), equity=Decimal("1"),
             available_funds=Decimal("1"), margin_used=Decimal("0"),
+            orders_complete=True, fills_complete=True, positions_complete=True,
         )
         with self.assertRaisesRegex(ValueError, "scope mismatch"):
             self.reconciler(wrong).reconcile_account(self.account, "DEMO")
