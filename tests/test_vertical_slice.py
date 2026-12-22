@@ -1,19 +1,19 @@
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 from uuid import uuid4
 
 from airbase.broker import SimulatedBroker
-from airbase.database import OrderRepository
+from airbase.database import IdempotencyConflict, OrderRepository
 from airbase.domain import Direction, Environment, PlatformState, TradeIntent
 from airbase.lifecycle import LifecycleManager
 from airbase.oms import OrderManagementSystem
 from airbase.risk import RiskGate, RiskPolicy
 
-
 class VerticalSliceTests(unittest.TestCase):
     def setUp(self):
         self.lifecycle = LifecycleManager()
-        self.repository = OrderRepository(":memory:")
+        self.repository = OrderRepository()
         self.broker = SimulatedBroker()
         self.risk = RiskGate(RiskPolicy(max_order_quantity=Decimal("1")))
         self.oms = OrderManagementSystem(
@@ -32,6 +32,10 @@ class VerticalSliceTests(unittest.TestCase):
         values.update(overrides)
         return TradeIntent(**values)
 
+    def activate(self):
+        self.lifecycle.start()
+        self.lifecycle.enable_simulated_trading()
+
     def test_lifecycle_start_stop(self):
         self.assertEqual(self.lifecycle.start(), PlatformState.READY)
         self.assertEqual(self.lifecycle.stop(), PlatformState.OFFLINE)
@@ -43,35 +47,70 @@ class VerticalSliceTests(unittest.TestCase):
         self.assertEqual(self.broker.submission_count, 0)
 
     def test_stale_market_data_rejected(self):
-        self.lifecycle.start()
-        self.lifecycle.enable_simulated_trading()
+        self.activate()
         with self.assertRaises(PermissionError):
             self.oms.submit(self.make_intent(market_data_fresh=False))
         self.assertEqual(self.broker.submission_count, 0)
 
     def test_quantity_limit_rejected(self):
-        self.lifecycle.start()
-        self.lifecycle.enable_simulated_trading()
+        self.activate()
         with self.assertRaises(PermissionError):
             self.oms.submit(self.make_intent(quantity=Decimal("2")))
         self.assertEqual(self.broker.submission_count, 0)
 
-    def test_idempotency(self):
-        self.lifecycle.start()
-        self.lifecycle.enable_simulated_trading()
+    def test_idempotency_replay(self):
+        self.activate()
         intent = self.make_intent()
         first = self.oms.submit(intent)
         second = self.oms.submit(intent)
         self.assertEqual(first.order_id, second.order_id)
         self.assertEqual(self.broker.submission_count, 1)
 
+    def test_idempotency_key_payload_mismatch_rejected(self):
+        self.activate()
+        key = uuid4()
+        self.oms.submit(self.make_intent(idempotency_key=key))
+        with self.assertRaises(IdempotencyConflict):
+            self.oms.submit(self.make_intent(
+                idempotency_key=key, quantity=Decimal("0.2")
+            ))
+        self.assertEqual(self.broker.submission_count, 1)
+
     def test_live_disabled(self):
-        self.lifecycle.start()
-        self.lifecycle.enable_simulated_trading()
+        self.activate()
         with self.assertRaises(PermissionError):
             self.oms.submit(self.make_intent(environment=Environment.LIVE))
         self.assertEqual(self.broker.submission_count, 0)
 
+    def test_concurrent_duplicate_submission(self):
+        self.activate()
+        intent = self.make_intent()
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            results = list(pool.map(lambda _: self.oms.submit(intent), range(8)))
+        self.assertEqual(len({r.order_id for r in results}), 1)
+        self.assertEqual(self.broker.submission_count, 1)
+
+    def test_unknown_submission_reconciles_without_resubmit(self):
+        self.activate()
+        intent = self.make_intent()
+        original_submit = self.broker.submit
+        def accept_then_timeout(value, client_order_id):
+            original_submit(value, client_order_id)
+            raise TimeoutError("simulated lost acknowledgement")
+        self.broker.submit = accept_then_timeout
+        result = self.oms.submit(intent)
+        self.assertEqual(result.status.value, "SUBMISSION_UNKNOWN")
+        self.broker.submit = original_submit
+        reconciled = self.oms.reconcile()
+        self.assertEqual(len(reconciled), 1)
+        self.assertEqual(reconciled[0].status.value, "ACCEPTED")
+        self.assertEqual(self.broker.submission_count, 1)
+
+    def test_outbox_is_committed_with_order(self):
+        self.activate()
+        self.oms.submit(self.make_intent())
+        self.assertEqual(self.repository.pending_outbox(), self.repository.pending_outbox())
+        self.assertEqual(len(self.repository.pending_outbox()), 1)
 
 if __name__ == "__main__":
     unittest.main()
