@@ -91,6 +91,12 @@ class BrokerTruthReconciler:
             )
             if self.ledger.record_fill(fill):
                 inserted += 1
+            # This call is intentionally replayed even when the fill ledger
+            # reports a duplicate; it closes the cross-store crash window.
+            self.settlement.record_fill(
+                account_id, environment, order_id, fill.broker_fill_id,
+                fill.account_notional,
+            )
 
         self.ledger.record_account_snapshot(
             account_id, environment, truth.currency, truth.balance, truth.equity,
