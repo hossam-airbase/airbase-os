@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from uuid import uuid4
-from sqlalchemy import Column, DateTime, MetaData, Numeric, String, Table, UniqueConstraint, insert, select, update, func
+from sqlalchemy import Column, DateTime, MetaData, Numeric, String, Table, UniqueConstraint, Uuid, insert, select, update, func
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
@@ -20,11 +20,11 @@ kill_switches = Table("risk_kill_switches", metadata,
     Column("updated_at", DateTime(timezone=True), nullable=False),
     Column("updated_by", String(128), nullable=False))
 reservations = Table("risk_exposure_reservations", metadata,
-    Column("reservation_id", String(36), primary_key=True),
+    Column("reservation_id", Uuid(as_uuid=False), primary_key=True),
     Column("account_id", String(128), nullable=False),
     Column("environment", String(16), nullable=False),
     Column("instrument", String(64), nullable=False),
-    Column("idempotency_key", String(36), nullable=False),
+    Column("idempotency_key", Uuid(as_uuid=False), nullable=False),
     Column("notional", Numeric(28,12), nullable=False),
     Column("status", String(16), nullable=False),
     Column("expires_at", DateTime(timezone=True), nullable=False),
