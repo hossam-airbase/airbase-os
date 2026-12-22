@@ -21,6 +21,7 @@ class EmergencyExitRequest:
     idempotency_key: UUID
     reduce_only: bool
     reason: str
+    position_quantity: Decimal
 
 
 class EmergencyExitRejected(PermissionError):
@@ -57,6 +58,7 @@ class EmergencyExitPolicy:
             idempotency_key=idempotency_key,
             reduce_only=True,
             reason=reason.strip()[:500],
+            position_quantity=abs(net),
         )
 
     def revalidate(self, request: EmergencyExitRequest, current_position) -> None:
@@ -72,6 +74,70 @@ class EmergencyExitPolicy:
         net = Decimal(current_position.net_quantity)
         if net == 0:
             raise EmergencyExitRejected("POSITION_ALREADY_FLAT")
+        if abs(net) != request.position_quantity:
+            raise EmergencyExitRejected("EXIT_POSITION_QUANTITY_STALE")
         expected = Direction.SELL if net > 0 else Direction.BUY
         if request.direction != expected or request.quantity > abs(net):
             raise EmergencyExitRejected("EXIT_WOULD_INCREASE_OR_REVERSE_POSITION")
+
+
+class EmergencyExitDispatchGuard:
+    """Revalidate broker, reconciliation, quote and position immediately pre-dispatch."""
+
+    def __init__(self, policy, position_lookup, context_lookup):
+        self.policy = policy
+        self.position_lookup = position_lookup
+        self.context_lookup = context_lookup
+
+    def __call__(self, payload):
+        from uuid import UUID
+        context = self.context_lookup(
+            payload["account_id"], payload["environment"], payload["instrument"])
+        if not context.get("broker_connected"):
+            raise EmergencyExitRejected("BROKER_DISCONNECTED")
+        if context.get("reconciliation_status") != "MATCHED":
+            raise EmergencyExitRejected("POSITION_RECONCILIATION_NOT_MATCHED")
+        age = context.get("quote_age_seconds")
+        maximum = context.get("max_quote_age_seconds")
+        if age is None or maximum is None or age < 0 or age > maximum:
+            raise EmergencyExitRejected("EXIT_MARKET_DATA_STALE")
+        position = self.position_lookup(
+            payload["account_id"], payload["environment"], payload["instrument"])
+        if position is None:
+            raise EmergencyExitRejected("POSITION_NOT_FOUND")
+        request = EmergencyExitRequest(
+            account_id=payload["account_id"], environment=payload["environment"],
+            instrument=payload["instrument"], direction=Direction(payload["direction"]),
+            quantity=Decimal(payload["quantity"]),
+            position_version=int(payload["position_version"]),
+            idempotency_key=UUID(payload["idempotency_key"]),
+            reduce_only=bool(payload["reduce_only"]), reason=payload["reason"],
+            position_quantity=Decimal(payload["position_quantity"]),
+        )
+        self.policy.revalidate(request, position)
+
+
+class EmergencyExitExecutor:
+    """Create a durable protective-exit intent; never call the broker directly."""
+
+    def __init__(self, repository, policy, position_lookup, context_lookup):
+        self.repository = repository
+        self.policy = policy
+        self.position_lookup = position_lookup
+        self.context_lookup = context_lookup
+
+    def request_exit(self, account_id, environment, instrument, quantity,
+                     reason, idempotency_key):
+        position = self.position_lookup(account_id, environment, instrument)
+        if position is None:
+            raise EmergencyExitRejected("POSITION_NOT_FOUND")
+        context = self.context_lookup(account_id, environment, instrument)
+        request = self.policy.build(
+            position, Decimal(quantity),
+            broker_connected=bool(context.get("broker_connected")),
+            reconciliation_status=context.get("reconciliation_status", "UNKNOWN"),
+            quote_age_seconds=context.get("quote_age_seconds", float("inf")),
+            max_quote_age_seconds=context.get("max_quote_age_seconds", 0),
+            reason=reason, idempotency_key=idempotency_key,
+        )
+        return self.repository.create_protective_exit(request)
