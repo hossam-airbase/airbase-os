@@ -123,6 +123,20 @@ class DurableRiskStore:
                         status="SUBMITTING", order_id=payload["order_id"]))
             return decision
 
+    def protective_dispatch_status(self, payload):
+        """Read whether a prior protective submission crossed its durable fence."""
+        with self.engine.connect() as conn:
+            prior = conn.execute(select(protective_exit_fences).where(
+                protective_exit_fences.c.account_id == payload["account_id"],
+                protective_exit_fences.c.environment == payload["environment"],
+                protective_exit_fences.c.idempotency_key == payload["idempotency_key"],
+            )).mappings().first()
+        if prior is None:
+            return "NEW"
+        if prior["order_id"] != payload["order_id"]:
+            raise ValueError("Protective dispatch idempotency key conflicts with another order.")
+        return "UNCERTAIN"
+
     def authorize_protective_dispatch(self, payload):
         """Durably fence a protective broker submission without consulting entry kill switch."""
         account_id, environment = payload["account_id"], payload["environment"]
