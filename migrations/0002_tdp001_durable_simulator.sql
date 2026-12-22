@@ -4,7 +4,9 @@ BEGIN;
 ALTER TABLE outbox_events
     ADD COLUMN IF NOT EXISTS available_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     ADD COLUMN IF NOT EXISTS locked_until TIMESTAMPTZ,
-    ADD COLUMN IF NOT EXISTS lock_token UUID;
+    ADD COLUMN IF NOT EXISTS lock_token UUID,
+    ADD COLUMN IF NOT EXISTS dead_lettered_at TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS last_error VARCHAR(2000);
 
 CREATE INDEX IF NOT EXISTS ix_outbox_lease_dispatch
     ON outbox_events (available_at, created_at)
