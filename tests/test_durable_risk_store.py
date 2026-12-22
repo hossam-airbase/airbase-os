@@ -42,7 +42,7 @@ class DurableRiskStoreTests(unittest.TestCase):
 
     def test_repeated_dispatch_authorization_becomes_uncertain(self):
         payload = {"account_id": "acct", "environment": "DEMO",
-                   "idempotency_key": str(uuid4())}
+                   "idempotency_key": str(uuid4()), "order_id": str(uuid4())}
         self.assertEqual(self.store.authorize_dispatch(payload), "AUTHORIZED")
         self.store.set_kill_switch("acct", "DEMO", True, "stop after dispatch", "operator")
         self.assertEqual(self.store.authorize_dispatch(payload), "UNCERTAIN")
