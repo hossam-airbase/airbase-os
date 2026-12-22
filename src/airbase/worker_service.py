@@ -9,6 +9,7 @@ from threading import Event
 from airbase.broker import SimulatedBroker
 from airbase.database import OrderRepository
 from airbase.outbox import OutboxWorker
+from airbase.reconciliation import BrokerReconciler
 
 
 def main() -> None:
@@ -25,6 +26,12 @@ def main() -> None:
         raise RuntimeError("Set AIRBASE_DATABASE_URL to a durable database before starting the worker.")
     repository = OrderRepository(database_url)
     broker = SimulatedBroker(repository)
+    reconciler = BrokerReconciler(repository, broker)
+    recovery = reconciler.run_once()
+    logging.getLogger(__name__).info("Startup broker reconciliation", extra={
+        "inspected": recovery.inspected, "reconciled": recovery.reconciled,
+        "unresolved": recovery.unresolved,
+    })
     worker = OutboxWorker(
         repository, broker,
         lease_seconds=int(os.getenv("AIRBASE_OUTBOX_LEASE_SECONDS", "30")),
