@@ -168,6 +168,8 @@ class OrderRepository:
 
     def claim_outbox(self, limit: int = 20, lease_seconds: int = 30) -> list[dict[str, Any]]:
         """Atomically lease due events. PostgreSQL workers skip rows leased by peers."""
+        if limit <= 0 or lease_seconds <= 0:
+            raise ValueError("Outbox claim limit and lease duration must be positive.")
         now = datetime.now(timezone.utc)
         token = str(uuid4())
         with self.engine.begin() as conn:
@@ -279,7 +281,16 @@ class OrderRepository:
     def pending_outbox(self, limit: int = 100) -> list[dict[str, Any]]:
         with self.engine.connect() as conn:
             rows = conn.execute(select(outbox).where(
-                outbox.c.published_at.is_(None)
+                outbox.c.published_at.is_(None),
+                outbox.c.dead_lettered_at.is_(None),
+            ).order_by(outbox.c.created_at).limit(limit)).mappings().all()
+        return [dict(row) for row in rows]
+
+    def dead_lettered_outbox(self, limit: int = 100) -> list[dict[str, Any]]:
+        with self.engine.connect() as conn:
+            rows = conn.execute(select(outbox).where(
+                outbox.c.dead_lettered_at.is_not(None),
+                outbox.c.published_at.is_(None),
             ).order_by(outbox.c.created_at).limit(limit)).mappings().all()
         return [dict(row) for row in rows]
 
