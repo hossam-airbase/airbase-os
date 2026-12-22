@@ -164,6 +164,13 @@ class OrderRepository:
             ).order_by(outbox.c.created_at).limit(limit)).mappings().all()
         return [dict(row) for row in rows]
 
+    def mark_outbox_published(self, order_id: str) -> None:
+        with self.engine.begin() as conn:
+            conn.execute(update(outbox).where(
+                outbox.c.aggregate_id == order_id,
+                outbox.c.published_at.is_(None),
+            ).values(published_at=datetime.now(timezone.utc)))
+
     def close(self) -> None:
         self.engine.dispose()
 
