@@ -47,6 +47,8 @@ class OutboxWorker:
                 payload = event["payload"]
                 event_type = event["event_type"]
                 if event_type == "OrderSubmissionRequested":
+                    if payload.get("environment") == "LIVE" and self.safety_store is None:
+                        raise PermissionError("LIVE_ENTRY_DURABLE_SAFETY_STORE_REQUIRED")
                     if self.safety_store is not None:
                         dispatch_decision = self.safety_store.authorize_dispatch(payload)
                         if dispatch_decision != "AUTHORIZED":
