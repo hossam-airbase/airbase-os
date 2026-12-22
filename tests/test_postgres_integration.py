@@ -23,6 +23,7 @@ class PostgreSQLPersistenceTests(unittest.TestCase):
             connection.execute((migration_dir / "0005_tdp004_dispatch_fence.sql").read_text(), prepare=False)
             connection.execute((migration_dir / "0006_tdp004_fill_settlement.sql").read_text(), prepare=False)
             connection.execute((migration_dir / "0007_tdp004_reservation_dispatch_decision.sql").read_text(), prepare=False)
+            connection.execute((migration_dir / "0008_tdp004_safety_audit.sql").read_text(), prepare=False)
             connection.execute("TRUNCATE risk_exposure_reservations, risk_kill_switches, risk_account_locks, outbox_events, simulated_broker_orders, orders CASCADE")
 
     def setUp(self):
@@ -107,10 +108,16 @@ class PostgreSQLPersistenceTests(unittest.TestCase):
 
     def test_durable_kill_switch_and_concurrent_reservation_limit(self):
         from airbase.safety import DurableRiskStore, ReservationLimitExceeded
+        from airbase.safety_audit import AuditedSafetyController, AuthenticatedOperator
+        class CIAuth:
+            def authorize(self, credential, permission, account_id, environment):
+                return AuthenticatedOperator("ci-operator", "ci-issuer", "ci-session")
         store = DurableRiskStore(self.repository.engine)
+        audit = AuditedSafetyController(self.repository.engine, CIAuth())
         account = f"PG-RISK-{uuid4()}"
-        store.set_kill_switch(account, "DEMO", True, "test stop", "ci-operator")
+        audit.set_kill_switch(account, "DEMO", True, "test stop", "ci-credential")
         self.assertTrue(DurableRiskStore(self.repository.engine).kill_switch_active(account, "DEMO"))
+        self.assertTrue(audit.verify_chain(account, "DEMO"))
 
         def reserve(_):
             try:
