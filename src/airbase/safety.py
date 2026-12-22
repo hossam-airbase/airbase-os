@@ -172,7 +172,7 @@ class DurableRiskStore:
                 if Decimal(prior["notional"])!=notional or prior["instrument"]!=instrument:
                     raise ValueError("Reservation idempotency key payload conflict.")
                 if (prior["status"] in ("ACTIVE", "SUBMITTING", "PARTIALLY_FILLED",
-                                    "SETTLED_PENDING_RECONCILIATION")
+                                    "SETTLED_PENDING_RECONCILIATION", "SETTLEMENT_EXCEPTION")
                     and (prior["status"] != "ACTIVE" or _as_utc(prior["expires_at"])>now)):
                     return prior["reservation_id"]
                 raise ReservationLimitExceeded("Prior reservation is no longer active.")
@@ -185,7 +185,7 @@ class DurableRiskStore:
                 reservations.c.account_id==account_id,
                 reservations.c.environment==environment,
                 reservations.c.status.in_(["ACTIVE", "SUBMITTING", "PARTIALLY_FILLED",
-                    "SETTLED_PENDING_RECONCILIATION"]))).scalar_one()
+                    "SETTLED_PENDING_RECONCILIATION", "SETTLEMENT_EXCEPTION"]))).scalar_one()
             if Decimal(held)+notional>available_headroom:
                 raise ReservationLimitExceeded("Concurrent reservations exceed exposure headroom.")
             conn.execute(insert(reservations).values(
