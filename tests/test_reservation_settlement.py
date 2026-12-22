@@ -65,6 +65,9 @@ class ReservationSettlementTests(unittest.TestCase):
             "acct", "DEMO", self.order_id, "fill-1", Decimal("45")))
         self.assertFalse(self.settlement.record_fill(
             "acct", "DEMO", self.order_id, "fill-1", Decimal("45")))
+        with self.assertRaisesRegex(ValueError, "conflicting settlement payload"):
+            self.settlement.record_fill(
+                "acct", "DEMO", self.order_id, "fill-1", Decimal("46"))
         with self.engine.connect() as conn:
             row = conn.execute(select(reservations).where(
                 reservations.c.reservation_id == self.reservation_id)).mappings().one()
