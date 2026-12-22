@@ -1,4 +1,6 @@
 import unittest
+import tempfile
+from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 from uuid import uuid4
@@ -21,7 +23,7 @@ class VerticalSliceTests(unittest.TestCase):
         )
 
     def tearDown(self):
-        self.repository.close()
+        self.repository.close()\n        self.temp_dir.cleanup()
 
     def make_intent(self, **overrides):
         values = dict(
