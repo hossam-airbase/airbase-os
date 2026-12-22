@@ -63,6 +63,8 @@ class OrderManagementSystem:
                 raise PermissionError("ATOMIC_EXPOSURE_RESERVATION_LIMIT") from exc
         try:
             row,_created=self.repository.create_or_get(intent,OrderStatus.SUBMISSION_PENDING.value)
+            if reservation_id is not None:
+                self.safety_store.associate_order(reservation_id, row["order_id"])
         except Exception:
             if reservation_id is not None:
                 self.safety_store.release_reservation(reservation_id)
