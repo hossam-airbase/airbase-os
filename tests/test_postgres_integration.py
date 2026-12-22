@@ -93,12 +93,17 @@ class PostgreSQLPersistenceTests(unittest.TestCase):
 
     def test_oms_reads_persistent_kill_switch_before_entry(self):
         from airbase.safety import DurableRiskStore
+        from airbase.safety_audit import AuditedSafetyController, AuthenticatedOperator
         from airbase.oms import OrderManagementSystem
         from airbase.risk import RiskGate, RiskPolicy
         from airbase.domain import PlatformState
+        class CIAuth:
+            def authorize(self, credential, permission, account_id, environment):
+                return AuthenticatedOperator("ci-operator", "ci-issuer", "ci-session")
         account = f"PG-KILL-{uuid4()}"
         store = DurableRiskStore(self.repository.engine)
-        store.set_kill_switch(account, "DEMO", True, "operator emergency stop", "ci-operator")
+        AuditedSafetyController(self.repository.engine, CIAuth()).set_kill_switch(
+            account, "DEMO", True, "operator emergency stop", "ci-credential")
         oms = OrderManagementSystem(
             self.repository, RiskGate(RiskPolicy(max_order_quantity=Decimal("1"))),
             lambda: PlatformState.TRADING, safety_store=store
