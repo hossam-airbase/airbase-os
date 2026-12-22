@@ -5,7 +5,7 @@ from uuid import uuid4
 from sqlalchemy import create_engine, update
 from sqlalchemy.pool import StaticPool
 from airbase.safety import DurableRiskStore, ReservationLimitExceeded, reservations
-from airbase.safety_audit import AuditedSafetyController, AuthenticatedOperator, SafetyAuthorizationError
+from airbase.safety_audit import AuditedSafetyController, AuthenticatedOperator
 
 class DurableRiskStoreTests(unittest.TestCase):
     def setUp(self):
@@ -40,7 +40,7 @@ class DurableRiskStoreTests(unittest.TestCase):
                 conn.exec_driver_sql("DELETE FROM risk_safety_audit_events")
 
     def test_legacy_kill_switch_mutation_is_disabled(self):
-        with self.assertRaises(SafetyAuthorizationError):
+        with self.assertRaisesRegex(PermissionError, "UNAUTHENTICATED_SAFETY_MUTATION_DISABLED"):
             self.store.set_kill_switch("acct", "DEMO", True, "reason", "operator")
 
     def test_reservation_idempotency_and_release(self):
