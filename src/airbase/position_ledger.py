@@ -100,6 +100,7 @@ broker_position_snapshot_batches = Table(
 broker_position_snapshots = Table(
     "broker_position_snapshots", ledger_metadata,
     Column("snapshot_id", Uuid(as_uuid=False), primary_key=True),
+    Column("batch_id", Uuid(as_uuid=False), nullable=False),
     Column("account_id", String(128), nullable=False),
     Column("environment", String(16), nullable=False),
     Column("instrument", String(64), nullable=False),
