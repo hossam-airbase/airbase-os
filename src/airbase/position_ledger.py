@@ -395,7 +395,10 @@ class PositionLedgerRepository:
                         _decimal(correction.replacement_price)
                         if correction.replacement_price is not None else None
                     ),
-                    replacement_commission=_decimal(correction.replacement_commission),
+                    replacement_commission=(
+                        _decimal(correction.replacement_commission)
+                        if correction.action == "REPLACE" else None
+                    ),
                     reason=correction.reason,
                     occurred_at=correction.occurred_at or now, recorded_at=now,
                 ))
