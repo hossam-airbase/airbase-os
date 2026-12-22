@@ -54,44 +54,10 @@ class DurableRiskStore:
         self.engine=engine
         metadata.create_all(engine)
 
-    def set_kill_switch(self, account_id, environment, active, reason, operator_id):
-        if not account_id or not environment or not reason or not operator_id:
-            raise ValueError("Account, environment, reason and operator are required.")
-        now=datetime.now(timezone.utc)
-        vals=dict(active="true" if active else "false",reason=reason[:1000],
-                  updated_at=now,updated_by=operator_id[:128])
-        dialect=self.engine.dialect.name
-        with self.engine.begin() as conn:
-            lock_values=dict(account_id=account_id,environment=environment,created_at=now)
-            if dialect=="postgresql":
-                conn.execute(pg_insert(account_locks).values(**lock_values).on_conflict_do_nothing())
-            elif dialect=="sqlite":
-                conn.execute(sqlite_insert(account_locks).values(**lock_values).on_conflict_do_nothing())
-            else:
-                if not conn.execute(select(account_locks.c.account_id).where(
-                    account_locks.c.account_id==account_id,
-                    account_locks.c.environment==environment)).first():
-                    conn.execute(insert(account_locks).values(**lock_values))
-            lock_stmt=select(account_locks.c.account_id).where(
-                account_locks.c.account_id==account_id,
-                account_locks.c.environment==environment)
-            if dialect=="postgresql":
-                lock_stmt=lock_stmt.with_for_update()
-            conn.execute(lock_stmt).one()
-            if dialect=="postgresql":
-                conn.execute(pg_insert(kill_switches).values(
-                    account_id=account_id,environment=environment,**vals
-                ).on_conflict_do_update(index_elements=[kill_switches.c.account_id,
-                    kill_switches.c.environment],set_=vals))
-            elif dialect=="sqlite":
-                conn.execute(sqlite_insert(kill_switches).values(
-                    account_id=account_id,environment=environment,**vals
-                ).on_conflict_do_update(index_elements=[kill_switches.c.account_id,
-                    kill_switches.c.environment],set_=vals))
-            else:
-                conn.execute(update(kill_switches).where(
-                    kill_switches.c.account_id==account_id,
-                    kill_switches.c.environment==environment).values(**vals))
+    def set_kill_switch(self, *args, **kwargs):
+        raise PermissionError(
+            "UNAUTHENTICATED_SAFETY_MUTATION_DISABLED: use AuditedSafetyController"
+        )
 
     def authorize_dispatch(self, payload):
         """Linearize a new broker submission against kill-switch activation."""
