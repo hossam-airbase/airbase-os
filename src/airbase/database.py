@@ -59,7 +59,7 @@ outbox = Table(
 simulated_broker_orders = Table(
     "simulated_broker_orders", metadata,
     Column("broker_order_id", String(128), primary_key=True),
-    Column("client_order_id", String(36), nullable=False, unique=True),
+    Column("client_order_id", Uuid(as_uuid=False), nullable=False, unique=True),
     Column("account_id", String(128), nullable=False),
     Column("environment", String(16), nullable=False),
     Column("instrument", String(64), nullable=False),
