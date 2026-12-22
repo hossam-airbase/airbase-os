@@ -1,0 +1,49 @@
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from decimal import Decimal
+from uuid import uuid4
+from sqlalchemy import create_engine
+from sqlalchemy.pool import StaticPool
+from airbase.safety import DurableRiskStore, ReservationLimitExceeded
+
+class DurableRiskStoreTests(unittest.TestCase):
+    def setUp(self):
+        self.engine=create_engine("sqlite+pysqlite:///:memory:",future=True,
+            connect_args={"check_same_thread":False},poolclass=StaticPool)
+        self.store=DurableRiskStore(self.engine)
+
+    def tearDown(self):
+        self.engine.dispose()
+
+    def test_kill_switch_persists_across_store_instances(self):
+        self.store.set_kill_switch("acct","DEMO",True,"operator stop","operator-7")
+        restarted=DurableRiskStore(self.engine)
+        self.assertTrue(restarted.kill_switch_active("acct","DEMO"))
+        restarted.set_kill_switch("acct","DEMO",False,"resume after review","operator-7")
+        self.assertFalse(self.store.kill_switch_active("acct","DEMO"))
+
+    def test_reservation_idempotency_and_release(self):
+        key=str(uuid4())
+        first=self.store.reserve_exposure("acct","DEMO","EURUSD",key,
+            Decimal("40"),Decimal("100"))
+        second=self.store.reserve_exposure("acct","DEMO","EURUSD",key,
+            Decimal("40"),Decimal("100"))
+        self.assertEqual(first,second)
+        self.assertTrue(self.store.release_reservation(first))
+        self.assertFalse(self.store.release_reservation(first))
+
+    def test_reservation_rejects_overcommit(self):
+        self.store.reserve_exposure("acct","DEMO","EURUSD",str(uuid4()),
+            Decimal("70"),Decimal("100"))
+        with self.assertRaises(ReservationLimitExceeded):
+            self.store.reserve_exposure("acct","DEMO","GBPUSD",str(uuid4()),
+                Decimal("40"),Decimal("100"))
+
+    def test_idempotency_payload_conflict_rejected(self):
+        key=str(uuid4())
+        self.store.reserve_exposure("acct","DEMO","EURUSD",key,Decimal("10"),Decimal("100"))
+        with self.assertRaises(ValueError):
+            self.store.reserve_exposure("acct","DEMO","EURUSD",key,Decimal("11"),Decimal("100"))
+
+if __name__=="__main__":
+    unittest.main()
