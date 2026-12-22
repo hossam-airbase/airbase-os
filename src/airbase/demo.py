@@ -8,6 +8,7 @@ from airbase.domain import Direction, Environment, TradeIntent
 from airbase.lifecycle import LifecycleManager
 from airbase.oms import OrderManagementSystem
 from airbase.outbox import OutboxWorker
+from airbase.reconciliation import BrokerReconciler
 from airbase.risk import RiskGate, RiskPolicy
 
 
@@ -32,9 +33,7 @@ def main() -> None:
     print("Duplicate idempotency key returns same order:", first.order_id == second.order_id)
     print("Outbox dispatch:", worker.run_once())
     print("Durable simulated broker orders:", len(broker.list_orders()))
-    print("Reconciliation:", __import__("airbase.reconciliation", fromlist=["BrokerReconciler"]).BrokerReconciler(
-        repository, broker
-    ).run_once())
+    print("Reconciliation:", BrokerReconciler(repository, broker).run_once())
     print("Lifecycle:", lifecycle.stop().value)
     repository.close()
 
