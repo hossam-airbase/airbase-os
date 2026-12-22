@@ -54,6 +54,8 @@ outbox = Table(
     Column("available_at", DateTime(timezone=True), nullable=False),
     Column("locked_until", DateTime(timezone=True)),
     Column("lock_token", Uuid(as_uuid=False)),
+    Column("dead_lettered_at", DateTime(timezone=True)),
+    Column("last_error", String(2000)),
 )
 
 simulated_broker_orders = Table(
@@ -171,6 +173,7 @@ class OrderRepository:
         with self.engine.begin() as conn:
             stmt = select(outbox).where(
                 outbox.c.published_at.is_(None),
+                outbox.c.dead_lettered_at.is_(None),
                 outbox.c.available_at <= now,
                 (outbox.c.locked_until.is_(None) | (outbox.c.locked_until < now)),
             ).order_by(outbox.c.created_at).limit(limit)
@@ -182,6 +185,7 @@ class OrderRepository:
                 result = conn.execute(update(outbox).where(
                     outbox.c.event_id == candidate["event_id"],
                     outbox.c.published_at.is_(None),
+                    outbox.c.dead_lettered_at.is_(None),
                     (outbox.c.locked_until.is_(None) | (outbox.c.locked_until < now)),
                 ).values(
                     locked_until=now + timedelta(seconds=lease_seconds),
@@ -220,18 +224,32 @@ class OrderRepository:
             ).values(published_at=now, locked_until=None, lock_token=None))
             return result.rowcount == 1
 
-    def retry_outbox(self, event_id: str, lock_token: str, delay_seconds: int) -> bool:
+    def retry_outbox(self, event_id: str, lock_token: str, delay_seconds: int,
+                     error: str, max_attempts: int) -> tuple[bool, bool]:
         now = datetime.now(timezone.utc)
         with self.engine.begin() as conn:
+            current = conn.execute(select(outbox.c.attempts).where(
+                outbox.c.event_id == event_id,
+                outbox.c.lock_token == lock_token,
+                outbox.c.published_at.is_(None),
+            )).scalar_one_or_none()
+            if current is None:
+                return False, False
+            dead = current >= max_attempts
+            values = {
+                "locked_until": None, "lock_token": None,
+                "last_error": error[:2000],
+            }
+            if dead:
+                values["dead_lettered_at"] = now
+            else:
+                values["available_at"] = now + timedelta(seconds=delay_seconds)
             result = conn.execute(update(outbox).where(
                 outbox.c.event_id == event_id,
                 outbox.c.lock_token == lock_token,
                 outbox.c.published_at.is_(None),
-            ).values(
-                available_at=now + timedelta(seconds=delay_seconds),
-                locked_until=None, lock_token=None,
-            ))
-            return result.rowcount == 1
+            ).values(**values))
+            return result.rowcount == 1, dead
 
     def pending_outbox(self, limit: int = 100) -> list[dict[str, Any]]:
         with self.engine.connect() as conn:
