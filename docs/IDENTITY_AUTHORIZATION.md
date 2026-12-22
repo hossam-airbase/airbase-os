@@ -1,54 +1,52 @@
-# Production identity binding — OIDC safety authorization
+# Production identity binding — provider-neutral safety authorization
 
-**Status:** cryptographic verifier implemented; production IdP integration remains configuration/deployment work.
+**Status:** provider-neutral OIDC verifier and Firebase Authentication adapter implemented; production project provisioning, grant administration and API middleware remain deployment work.
 
 ## Trust model
 
-`OIDCJWTAuthorizer` is the safety mutation trust boundary consumed by `AuditedSafetyController`. It verifies JWT signatures using the configured JWKS, pins issuer and audience, restricts algorithms to RS256/ES256, validates expiry/issued-at/not-before, requires subject/token/session identifiers, and authorizes an exact permission plus exact account/environment grant.
+Airbase separates identity verification from application authorization.
 
-Required claims:
-- `iss`: exact configured issuer.
-- `aud`: configured Airbase API audience.
-- `sub`: stable operator subject.
-- `exp`, `iat`: token validity.
-- `jti`: unique token identifier.
-- `sid`: identity-provider session identifier.
-- `permissions`: list containing the requested operation permission.
-- `airbase_accounts`: list of objects with exact `account_id` and `environment`.
+- OIDC providers use OIDCJWTAuthorizer with pinned issuer, audience, JWKS, algorithm allowlist and mandatory revocation checker.
+- Firebase Authentication uses FirebaseSafetyAuthorizer and Firebase Admin SDK verification with check_revoked=True.
+- Both adapters implement SafetyAuthorizer and return AuthenticatedOperator only after trusted identity verification and server-side permission checks.
+- Operator permissions and account/environment grants are resolved from Airbase-owned authorization data, not client request fields.
+- The trading domain does not depend on provider SDKs.
 
-No client-supplied subject, issuer, session, account grant, or permission is trusted. The verified claims are converted into `AuthenticatedOperator` only after token validation, revocation check, permission check and account-scope check.
+## Firebase path
 
-## Mandatory revocation contract
+Firebase standard Authentication is the initial low-cost candidate. The Firebase Admin SDK verifies the ID token signature, Firebase project, issuer, audience, expiry and revocation state. Airbase then resolves the exact permission, account ID and environment against identity_operator_grants.
 
-The injected `RevocationChecker` must check both token ID (`jti`) and session ID (`sid`) against a strongly consistent revocation source. If the source reports revocation or is unavailable, authorization fails closed. Do not implement this as an always-false stub in production.
+Firebase ID tokens do not provide a standard OIDC session ID. The adapter uses the verified auth_time as a session epoch for audit correlation. Firebase Admin check_revoked=True checks token revocation and disabled-user state. This is not a replacement for Airbase grant revocation: grant changes take effect immediately because each privileged request checks the Airbase database.
 
-Recommended provider integration:
-1. Use the selected provider's official OIDC discovery document to validate the configured issuer and JWKS URI out-of-band.
-2. Configure issuer, audience and JWKS URL through deployment secrets/configuration.
-3. Map provider groups/roles into the two explicit claims above using a trusted server-side claim-mapping rule.
-4. Implement revocation lookup from provider back-channel logout/session events plus token revocation events, with durable event IDs and replay protection.
-5. Enforce API authentication and authorization before constructing the credential passed to `AuditedSafetyController`.
-6. Use separate permissions for kill-switch activation and deactivation; do not use a generic administrator boolean.
-7. Add provider key-rotation tests, issuer/audience mismatch tests, revoked-session tests, stale-revocation-source tests and account-scope tests.
+Firebase custom claims are not the source of broker-account permissions. Do not put the full account authorization model into ID tokens.
 
-## Configuration still required
+See FIREBASE_AUTHENTICATION.md for setup, pricing boundary, credentials, operational safeguards and acceptance criteria.
 
-The actual provider cannot be safely guessed. Before deployment, select the IdP and set:
-- issuer URL;
-- API audience/client identifier;
-- JWKS URI;
-- permissions claim mapping;
-- account-grant claim mapping;
-- strongly consistent revocation backend and availability objective;
-- API middleware integration and operator RBAC policy.
+## Generic OIDC path
 
-No production IdP has been configured or connected in this repository yet. Until that work is complete, use only test authorizers in automated tests; do not enable live safety mutation endpoints.
+OIDCJWTAuthorizer validates:
+- exact configured issuer and audience;
+- asymmetric JWT signature through configured JWKS;
+- explicit RS256/ES256 algorithm allowlist;
+- expiry, issued-at and not-before;
+- required subject, token ID and provider session ID;
+- mandatory strongly consistent token/session revocation;
+- exact permission and account/environment grants.
 
-## Failure modes
+Provider-specific claims such as sid must be mapped by a trusted adapter; they are not universal OIDC claims. Verify that the provider issues access tokens intended for the Airbase API, not ID tokens intended for a frontend client.
 
-- Invalid signature, wrong issuer/audience, expired token, missing claims: deny.
-- JWKS retrieval/key rotation failure: deny.
-- Revocation store unavailable or stale: deny.
-- Missing permission or account/environment grant: deny.
-- Unknown provider claims: deny; never infer administrator privileges.
-- Audit database failure: mutation transaction must fail atomically.
+## Server-side grant rules
+
+The operator grant table is Airbase's authorization source. The request-time API role should be read-only. Grant creation/revocation belongs to a separately authenticated administrative workflow with immutable audit. A grant-store outage fails closed.
+
+Do not infer operator permissions from Google sign-in, verified email, Firebase user profile, client-provided roles or a generic administrator flag.
+
+## Production gates
+
+1. Provision separate Firebase development, test and production projects.
+2. Wire FirebaseSafetyAuthorizer or the chosen OIDC adapter into API middleware.
+3. Ensure no endpoint constructs AuthenticatedOperator from request JSON.
+4. Implement administrative grant creation/revocation with immutable audit and DB role separation.
+5. Test expiry, revocation, disabled accounts, wrong issuer/audience, JWKS rotation and grant-store outage.
+6. Configure CSRF/CORS/CSP, secure sessions, rate limiting, account recovery and abuse alerts.
+7. Keep live trading disabled until broker, risk and operational gates independently pass.
