@@ -1,12 +1,13 @@
 import unittest
 from dataclasses import dataclass
 from decimal import Decimal
+from datetime import datetime, timezone
 from uuid import uuid4
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, update
 
 from airbase.broker import SimulatedBroker
-from airbase.database import OrderRepository
+from airbase.database import OrderRepository, outbox
 from airbase.domain import Direction
 from airbase.emergency_exit import (
     EmergencyExitDispatchGuard, EmergencyExitExecutor, EmergencyExitPolicy,
@@ -97,12 +98,44 @@ class EmergencyExitExecutionTests(unittest.TestCase):
             "acct", "DEMO", "EURUSD", Decimal("1"), "risk breach", uuid4())
         self.context["reconciliation_status"] = "DRIFT"
         worker = OutboxWorker(
-            self.repository, self.broker, protective_exit_validator=self.guard)
+            self.repository, self.broker, safety_store=DurableRiskStore(self.engine),
+            protective_exit_validator=self.guard)
         report = worker.run_once()
         self.assertEqual(report.retried, 1)
         self.assertEqual(self.repository.get_order(row["order_id"])["status"],
                          "PROTECTIVE_EXIT_PENDING")
         self.assertIsNone(self.broker.find_by_client_order_id(row["order_id"]))
+
+    def test_crash_after_broker_commit_recovers_ack_without_duplicate_or_stale_revalidation(self):
+        row, _ = self.executor.request_exit(
+            "acct", "DEMO", "EURUSD", Decimal("1"), "risk breach", uuid4())
+        failed = {"once": False}
+        def crash_once(event):
+            if not failed["once"]:
+                failed["once"] = True
+                raise RuntimeError("simulated crash after broker commit")
+        safety = DurableRiskStore(self.engine)
+        first = OutboxWorker(
+            self.repository, self.broker, safety_store=safety,
+            protective_exit_validator=self.guard, before_ack=crash_once)
+        first_report = first.run_once()
+        self.assertEqual(first_report.retried, 1)
+        self.assertEqual(len(self.broker.list_orders()), 1)
+
+        with self.engine.begin() as conn:
+            conn.execute(update(outbox).where(
+                outbox.c.aggregate_id == row["order_id"]
+            ).values(available_at=datetime.now(timezone.utc)))
+        # The position version changes after broker acceptance. Recovery must
+        # reconcile the existing client reference, not re-run stale preflight.
+        self.position.version += 1
+        second = OutboxWorker(
+            self.repository, self.broker, safety_store=safety,
+            protective_exit_validator=self.guard)
+        second_report = second.run_once()
+        self.assertEqual(second_report.acknowledged, 1)
+        self.assertEqual(len(self.broker.list_orders()), 1)
+        self.assertEqual(self.repository.get_order(row["order_id"])["status"], "ACCEPTED")
 
     def test_stale_position_version_prevents_broker_submission(self):
         row, _ = self.executor.request_exit(
