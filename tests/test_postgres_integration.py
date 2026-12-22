@@ -25,6 +25,7 @@ class PostgreSQLPersistenceTests(unittest.TestCase):
             connection.execute((migration_dir / "0007_tdp004_reservation_dispatch_decision.sql").read_text(), prepare=False)
             connection.execute((migration_dir / "0008_tdp004_safety_audit.sql").read_text(), prepare=False)
             connection.execute((migration_dir / "0009_tdp004_order_kind.sql").read_text(), prepare=False)
+            connection.execute((migration_dir / "0010_tdp004_protective_dispatch_fence.sql").read_text(), prepare=False)
             connection.execute("TRUNCATE risk_exposure_reservations, risk_kill_switches, risk_account_locks, outbox_events, simulated_broker_orders, orders CASCADE")
 
     def setUp(self):
