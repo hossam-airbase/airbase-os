@@ -140,7 +140,8 @@ class AuditedOperatorGrantController:
         ):
             raise SafetyAuthorizationError("AUTHENTICATED_OPERATOR_CLAIMS_INVALID")
 
-    def _lock_scope(self, conn, account_id, environment, now):
+    @staticmethod
+    def _lock_scope(conn, account_id, environment, now):
         values = dict(account_id=account_id, environment=environment, created_at=now)
         dialect = self.engine.dialect.name
         if dialect == "postgresql":
