@@ -18,3 +18,12 @@
 - An ambiguous broker response becomes `SUBMISSION_UNKNOWN`; reconcile by stable client order reference before considering any further action.
 - The simulator is idempotent by internal order UUID. A real broker's client-reference semantics must be verified before adapter implementation.
 - Follow-on: leased multi-worker outbox dispatcher, durable simulator, and broker contract tests.
+
+## ADR-003 — Leased at-least-once outbox dispatch
+
+- **Status:** Proposed in PR #1; simulator only.
+- Workers claim due events with PostgreSQL row-level `FOR UPDATE SKIP LOCKED` and a finite lease.
+- Each claim receives a lease token. Acknowledgement and order-status transition are one transaction conditional on that token.
+- Worker failures release the lease and schedule bounded exponential retry; process termination leaves the lease to expire naturally.
+- The simulated broker persists unique client-order IDs, so a replay after a crash returns the original simulated order.
+- Delivery is at-least-once. No exactly-once guarantee is asserted across a database and an external broker.
