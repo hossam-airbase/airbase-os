@@ -15,7 +15,6 @@ def create_app():
         raise RuntimeError("AIRBASE_FIREBASE_PROJECT_ID is required.")
 
     try:
-        import firebase_admin
         from firebase_admin import get_app, initialize_app
     except ImportError as exc:
         raise RuntimeError(
