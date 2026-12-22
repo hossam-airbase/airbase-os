@@ -62,7 +62,7 @@ class OutboxWorker:
                 delay = min(2 ** min(int(event["attempts"]), 8),
                             self.max_backoff_seconds)
                 updated, dead = self.repository.retry_outbox(
-                    event["event_id"], event["lock_token"], delay,
+                    event["event_id"], event["lock_token"], event["aggregate_id"], delay,
                     repr(exc), self.max_attempts,
                 )
                 if updated and dead:
