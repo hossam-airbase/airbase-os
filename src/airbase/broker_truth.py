@@ -204,7 +204,7 @@ class BrokerTruthReconciler:
             if has_fill:
                 self.settlement.mark_order_terminal(order_id)
                 if position_result.status == "MATCHED":
-                    if self.settlement.confirm_position_reconciled(order_id):
+                    if self.settlement.confirm_position_reconciled(order_id, position_result.run_id):
                         consumed += 1
             else:
                 if self.settlement.release_confirmed_unfilled(order_id):
