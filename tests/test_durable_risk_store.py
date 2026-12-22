@@ -2,9 +2,9 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 from uuid import uuid4
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, update
 from sqlalchemy.pool import StaticPool
-from airbase.safety import DurableRiskStore, ReservationLimitExceeded
+from airbase.safety import DurableRiskStore, ReservationLimitExceeded, reservations
 
 class DurableRiskStoreTests(unittest.TestCase):
     def setUp(self):
@@ -46,6 +46,22 @@ class DurableRiskStoreTests(unittest.TestCase):
         self.assertEqual(self.store.authorize_dispatch(payload), "AUTHORIZED")
         self.store.set_kill_switch("acct", "DEMO", True, "stop after dispatch", "operator")
         self.assertEqual(self.store.authorize_dispatch(payload), "UNCERTAIN")
+
+    def test_expired_reservation_blocks_outbox_dispatch(self):
+        key = str(uuid4())
+        self.store.reserve_exposure("acct", "DEMO", "EURUSD", key,
+            Decimal("10"), Decimal("100"), ttl_seconds=1)
+        with self.engine.begin() as conn:
+            conn.execute(update(reservations).where(
+                reservations.c.account_id == "acct",
+                reservations.c.environment == "DEMO",
+                reservations.c.idempotency_key == key,
+            ).values(expires_at=__import__("datetime").datetime(2000, 1, 1)))
+        decision = self.store.authorize_dispatch({
+            "account_id": "acct", "environment": "DEMO",
+            "idempotency_key": key, "order_id": str(uuid4()),
+        })
+        self.assertEqual(decision, "BLOCKED_RESERVATION")
 
     def test_reservation_rejects_overcommit(self):
         self.store.reserve_exposure("acct","DEMO","EURUSD",str(uuid4()),
