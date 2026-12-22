@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from uuid import UUID
 
 from airbase.broker import SimulatedBroker
-from airbase.database import IdempotencyConflict
+from airbase.database import IdempotencyConflict, canonical_payload, payload_digest
 from airbase.domain import OrderStatus, TradeIntent
 from airbase.risk import RiskGate
 
@@ -22,6 +22,18 @@ class OrderManagementSystem:
         self.get_state = get_state
 
     def submit(self, intent: TradeIntent) -> OrderResult:
+        # Existing idempotent requests return their original result even if the
+        # platform has since entered MANAGE_ONLY/OFFLINE. Payload drift is rejected.
+        existing = self.repository.get_by_key(
+            intent.account_id, intent.environment.value, str(intent.idempotency_key)
+        )
+        if existing is not None:
+            if existing["payload_hash"] != payload_digest(canonical_payload(intent)):
+                raise IdempotencyConflict(
+                    "Idempotency key was already used with a different order payload."
+                )
+            return self._to_result(existing)
+
         # Risk check precedes durable acceptance. LIVE is rejected independently
         # of platform state or caller-supplied authorization.
         approved, reason = self.risk_gate.evaluate(
