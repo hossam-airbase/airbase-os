@@ -72,7 +72,7 @@ class ReservationSettlementTests(unittest.TestCase):
             row = conn.execute(select(reservations).where(
                 reservations.c.reservation_id == self.reservation_id)).mappings().one()
         self.assertEqual(row["status"], "PARTIALLY_FILLED")
-        self.assertFalse(self.settlement.confirm_position_reconciled(self.order_id))
+        self.assertFalse(self.settlement.confirm_position_reconciled(self.order_id, str(uuid4())))
         self.assertTrue(self.settlement.record_fill(
             "acct", "DEMO", self.order_id, "fill-2", Decimal("55"),
             order_terminal=True))
