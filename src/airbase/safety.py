@@ -8,6 +8,14 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 metadata = MetaData()
+
+dispatch_fences = Table("risk_dispatch_fences", metadata,
+    Column("account_id", String(128), primary_key=True),
+    Column("environment", String(16), primary_key=True),
+    Column("idempotency_key", Uuid(as_uuid=False), primary_key=True),
+    Column("decision", String(16), nullable=False),
+    Column("decided_at", DateTime(timezone=True), nullable=False),
+    Column("reason", String(1000), nullable=False))
 account_locks = Table("risk_account_locks", metadata,
     Column("account_id", String(128), primary_key=True),
     Column("environment", String(16), primary_key=True),
@@ -51,17 +59,79 @@ class DurableRiskStore:
         now=datetime.now(timezone.utc)
         vals=dict(active="true" if active else "false",reason=reason[:1000],
                   updated_at=now,updated_by=operator_id[:128])
+        dialect=self.engine.dialect.name
         with self.engine.begin() as conn:
-            found=conn.execute(select(kill_switches.c.account_id).where(
-                kill_switches.c.account_id==account_id,
-                kill_switches.c.environment==environment)).first()
-            if found:
+            lock_values=dict(account_id=account_id,environment=environment,created_at=now)
+            if dialect=="postgresql":
+                conn.execute(pg_insert(account_locks).values(**lock_values).on_conflict_do_nothing())
+            elif dialect=="sqlite":
+                conn.execute(sqlite_insert(account_locks).values(**lock_values).on_conflict_do_nothing())
+            else:
+                if not conn.execute(select(account_locks.c.account_id).where(
+                    account_locks.c.account_id==account_id,
+                    account_locks.c.environment==environment)).first():
+                    conn.execute(insert(account_locks).values(**lock_values))
+            lock_stmt=select(account_locks.c.account_id).where(
+                account_locks.c.account_id==account_id,
+                account_locks.c.environment==environment)
+            if dialect=="postgresql":
+                lock_stmt=lock_stmt.with_for_update()
+            conn.execute(lock_stmt).one()
+            if dialect=="postgresql":
+                conn.execute(pg_insert(kill_switches).values(
+                    account_id=account_id,environment=environment,**vals
+                ).on_conflict_do_update(index_elements=[kill_switches.c.account_id,
+                    kill_switches.c.environment],set_=vals))
+            elif dialect=="sqlite":
+                conn.execute(sqlite_insert(kill_switches).values(
+                    account_id=account_id,environment=environment,**vals
+                ).on_conflict_do_update(index_elements=[kill_switches.c.account_id,
+                    kill_switches.c.environment],set_=vals))
+            else:
                 conn.execute(update(kill_switches).where(
                     kill_switches.c.account_id==account_id,
                     kill_switches.c.environment==environment).values(**vals))
-            else:
-                conn.execute(insert(kill_switches).values(
-                    account_id=account_id,environment=environment,**vals))
+
+    def authorize_dispatch(self, payload):
+        """Linearize a new broker submission against kill-switch activation."""
+        account_id, environment = payload["account_id"], payload["environment"]
+        key, now = payload["idempotency_key"], datetime.now(timezone.utc)
+        dialect=self.engine.dialect.name
+        with self.engine.begin() as conn:
+            lock_values=dict(account_id=account_id,environment=environment,created_at=now)
+            if dialect=="postgresql":
+                conn.execute(pg_insert(account_locks).values(**lock_values).on_conflict_do_nothing())
+            elif dialect=="sqlite":
+                conn.execute(sqlite_insert(account_locks).values(**lock_values).on_conflict_do_nothing())
+            lock_stmt=select(account_locks.c.account_id).where(
+                account_locks.c.account_id==account_id,
+                account_locks.c.environment==environment)
+            if dialect=="postgresql":
+                lock_stmt=lock_stmt.with_for_update()
+            conn.execute(lock_stmt).one()
+            prior=conn.execute(select(dispatch_fences).where(
+                dispatch_fences.c.account_id==account_id,
+                dispatch_fences.c.environment==environment,
+                dispatch_fences.c.idempotency_key==key)).mappings().first()
+            if prior:
+                return prior["decision"]=="AUTHORIZED"
+            active=conn.execute(select(kill_switches.c.active).where(
+                kill_switches.c.account_id==account_id,
+                kill_switches.c.environment==environment)).scalar_one_or_none()=="true"
+            conn.execute(insert(dispatch_fences).values(
+                account_id=account_id,environment=environment,idempotency_key=key,
+                decision="BLOCKED" if active else "AUTHORIZED",decided_at=now,
+                reason="DURABLE_KILL_SWITCH_ACTIVE" if active else "PRE_DISPATCH_CHECK_PASSED"))
+            return not active
+
+    def release_reservation_for_order(self, account_id, environment, idempotency_key):
+        with self.engine.begin() as conn:
+            result=conn.execute(update(reservations).where(
+                reservations.c.account_id==account_id,
+                reservations.c.environment==environment,
+                reservations.c.idempotency_key==idempotency_key,
+                reservations.c.status=="ACTIVE").values(status="RELEASED"))
+        return result.rowcount==1
 
     def kill_switch_active(self, account_id, environment):
         with self.engine.connect() as conn:
