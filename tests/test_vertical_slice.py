@@ -190,7 +190,7 @@ class VerticalSliceTests(unittest.TestCase):
             "ACCEPTED", ack.broker_order_id,
         ))
 
-    def test_outbox_is_committed_with_order:
+    def test_outbox_is_committed_with_order(self):
         self.activate()
         intent = self.make_intent()
         row, created = self.repository.create_or_get(intent, "SUBMISSION_PENDING")
