@@ -35,7 +35,7 @@ export function WorkspaceShell({ user, onSignOut }: { user: User; onSignOut: () 
         <div className="dashboard-content">
           <div className="page-heading"><div><span className="eyebrow">OPERATIONS / OVERVIEW</span><h1>Good to have you here.</h1><p>Your identity is verified. Trading services are not connected to this workspace yet.</p></div><div className="status-pill"><span className="status-dot amber" /> SERVICES DISCONNECTED</div></div>
 
-          <div className="safety-banner"><span className="banner-icon">⛨</span><div><strong>Execution is unavailable by design</strong><p>No broker account is connected, no trading service is running, and no LIVE entry authorization has been granted through this interface.</p></div><span className="banner-state">SAFE / IDLE</span></div>
+          <div className="safety-banner"><span className="banner-icon">⛨</span><div><strong>Execution is unavailable by design</strong><p>No broker connection is available to this workspace, no trading service is exposed by this frontend, and this interface cannot grant LIVE entry authorization.</p></div><span className="banner-state">SAFE / IDLE</span></div>
 
           <div className="section-caption">SYSTEM READINESS <span>LIVE DATA WILL APPEAR AFTER API INTEGRATION</span></div>
           <div className="readiness-grid">
