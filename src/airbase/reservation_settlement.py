@@ -70,6 +70,16 @@ class FillBackedReservationSettlement:
             else:
                 inserted = conn.execute(insert(settlements).values(**values))
             if inserted.rowcount != 1:
+                prior_fill = conn.execute(select(settlements).where(
+                    settlements.c.account_id == account_id,
+                    settlements.c.environment == environment,
+                    settlements.c.broker_fill_id == broker_fill_id,
+                )).mappings().first()
+                if prior_fill is None:
+                    raise RuntimeError("Fill settlement insert conflict without existing broker fill.")
+                if (prior_fill["order_id"] != order_id
+                        or Decimal(str(prior_fill["fill_notional"])) != amount):
+                    raise ValueError("Broker fill reference reused with conflicting settlement payload.")
                 return False
             cumulative = conn.execute(select(func.coalesce(
                 func.sum(settlements.c.fill_notional), 0
@@ -108,13 +118,23 @@ class FillBackedReservationSettlement:
             ).with_for_update()).mappings().first()
             if hold is None or hold["status"] != "SETTLED_PENDING_RECONCILIATION":
                 return False
-            matched_run = conn.execute(select(reconciliation_runs.c.run_id).where(
+            matched_run = conn.execute(select(reconciliation_runs).where(
                 reconciliation_runs.c.run_id == reconciliation_run_id,
                 reconciliation_runs.c.account_id == hold["account_id"],
                 reconciliation_runs.c.environment == hold["environment"],
                 reconciliation_runs.c.status == "MATCHED",
-            )).first()
+            )).mappings().first()
             if matched_run is None:
+                return False
+            latest_fill_at = conn.execute(select(func.max(
+                settlements.c.recorded_at
+            )).where(settlements.c.order_id == order_id)).scalar_one()
+            run_started = matched_run["started_at"]
+            if run_started.tzinfo is None:
+                run_started = run_started.replace(tzinfo=timezone.utc)
+            if latest_fill_at.tzinfo is None:
+                latest_fill_at = latest_fill_at.replace(tzinfo=timezone.utc)
+            if run_started < latest_fill_at:
                 return False
             has_fill = conn.execute(select(settlements.c.settlement_id).where(
                 settlements.c.order_id == order_id).limit(1)).first()
