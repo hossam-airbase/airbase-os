@@ -125,6 +125,12 @@ class DurableRiskStore:
                 account_id=account_id,environment=environment,idempotency_key=key,
                 decision="BLOCKED" if active else "AUTHORIZED",decided_at=now,
                 reason="DURABLE_KILL_SWITCH_ACTIVE" if active else "PRE_DISPATCH_CHECK_PASSED"))
+            if not active:
+                conn.execute(update(reservations).where(
+                    reservations.c.account_id==account_id,
+                    reservations.c.environment==environment,
+                    reservations.c.idempotency_key==key,
+                    reservations.c.status=="ACTIVE").values(status="SUBMITTING"))
             return "BLOCKED" if active else "AUTHORIZED"
 
     def release_reservation_for_order(self, account_id, environment, idempotency_key):
@@ -183,7 +189,9 @@ class DurableRiskStore:
             if prior:
                 if Decimal(prior["notional"])!=notional or prior["instrument"]!=instrument:
                     raise ValueError("Reservation idempotency key payload conflict.")
-                if prior["status"]=="ACTIVE" and _as_utc(prior["expires_at"])>now:
+                if (prior["status"] in ("ACTIVE", "SUBMITTING", "PARTIALLY_FILLED",
+                                    "SETTLED_PENDING_RECONCILIATION")
+                    and (prior["status"] != "ACTIVE" or _as_utc(prior["expires_at"])>now)):
                     return prior["reservation_id"]
                 raise ReservationLimitExceeded("Prior reservation is no longer active.")
             conn.execute(update(reservations).where(
@@ -194,8 +202,8 @@ class DurableRiskStore:
             held=conn.execute(select(func.coalesce(func.sum(reservations.c.notional),0)).where(
                 reservations.c.account_id==account_id,
                 reservations.c.environment==environment,
-                reservations.c.status=="ACTIVE",
-                reservations.c.expires_at>now)).scalar_one()
+                reservations.c.status.in_(["ACTIVE", "SUBMITTING", "PARTIALLY_FILLED",
+                    "SETTLED_PENDING_RECONCILIATION"]))).scalar_one()
             if Decimal(held)+notional>available_headroom:
                 raise ReservationLimitExceeded("Concurrent reservations exceed exposure headroom.")
             conn.execute(insert(reservations).values(
