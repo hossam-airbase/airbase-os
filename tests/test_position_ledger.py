@@ -99,6 +99,28 @@ class PositionLedgerTests(unittest.TestCase):
         )
 
 
+
+    def test_account_exposure_aggregates_gross_net_and_unrealized_pnl(self):
+        self.ledger.record_fill(self.fill("F-EUR", "BUY", "1", "1.1"))
+        self.ledger.record_fill(FillInput(
+            account_id=self.account, environment="DEMO", instrument="GBPUSD",
+            broker_fill_id="F-GBP", direction="SELL", quantity=Decimal("2"),
+            price=Decimal("1.25"),
+        ))
+        exposure = self.ledger.calculate_account_exposure(
+            self.account, "DEMO",
+            {"EURUSD": Decimal("1.2"), "GBPUSD": Decimal("1.3")},
+        )
+        self.assertEqual(exposure.gross_notional, Decimal("3.8"))
+        self.assertEqual(exposure.net_notional, Decimal("-1.4"))
+        self.assertEqual(exposure.unrealized_pnl, Decimal("0.0"))
+        self.assertEqual(exposure.position_count, 2)
+
+    def test_account_exposure_rejects_missing_marks(self):
+        self.ledger.record_fill(self.fill("F-MARK", "BUY", "1", "1.1"))
+        with self.assertRaises(ValueError):
+            self.ledger.calculate_account_exposure(self.account, "DEMO", {})
+
     def test_stale_broker_snapshot_is_rejected(self):
         from datetime import datetime, timedelta, timezone
         reconciler = AccountExposureReconciler(self.ledger)
