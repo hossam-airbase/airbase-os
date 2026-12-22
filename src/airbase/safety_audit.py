@@ -171,7 +171,7 @@ class AuditedSafetyController:
                 "active", "reason", "actor_subject", "actor_issuer", "session_id",
                 "occurred_at", "previous_hash")}
             canonical = json.dumps(
-                {k: (v.isoformat() if isinstance(v, datetime) else v)
+                {k: (_canonical_datetime(v) if isinstance(v, datetime) else v)
                  for k, v in event.items()},
                 sort_keys=True, separators=(",", ":"))
             digest = hashlib.sha256((previous + canonical).encode()).hexdigest()
