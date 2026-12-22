@@ -209,12 +209,15 @@ class FirstAdminBootstrap:
             claims = self.token_verifier.verify(firebase_id_token)
         except Exception as exc:
             raise SafetyAuthorizationError("FIRST_ADMIN_FIREBASE_IDENTITY_INVALID") from exc
-        issuer, subject, auth_time = (
-            claims.get("iss"), claims.get("sub"), claims.get("auth_time")
+        issuer, audience, subject, uid, auth_time = (
+            claims.get("iss"), claims.get("aud"), claims.get("sub"),
+            claims.get("uid"), claims.get("auth_time")
         )
         if (
             issuer != self.project.issuer
+            or audience != self.project.project_id
             or not isinstance(subject, str) or not subject
+            or uid != subject
             or not isinstance(auth_time, (int, float))
         ):
             raise SafetyAuthorizationError("FIRST_ADMIN_FIREBASE_CLAIMS_INVALID")
