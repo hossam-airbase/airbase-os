@@ -18,7 +18,8 @@ Initial implementation on `work/tdp-003-position-ledger`, stacked on the validat
 
 | Table | Purpose | Mutability |
 |---|---|---|
-| `fills` | Broker execution facts, unique by account/environment/broker fill ID | Append-only; PostgreSQL mutation trigger |
+| `fills` | Original broker execution facts, unique by account/environment/broker fill ID | Append-only; PostgreSQL mutation trigger |
+| `fill_corrections` | Broker-issued VOID/REPLACE correction instructions against an original fill | Append-only; PostgreSQL mutation trigger |
 | `position_events` | Idempotent fill/financing event journal | Append-only; PostgreSQL mutation trigger |
 | `positions` | Average-cost position projection and version | Rebuildable projection |
 | `account_snapshots` | Balance, equity, available funds and margin observations | Append-only; PostgreSQL mutation trigger |
@@ -42,6 +43,12 @@ At-least-once broker event delivery is expected. Idempotency is required; exactl
 
 Given caller-supplied mark prices, aggregate signed exposure as `net_notional = Σ(quantity × mark)`, gross exposure as `gross_notional = Σ(abs(quantity × mark))`, and unrealized P&L as `Σ(quantity × (mark − average_entry_price))`. Missing marks fail closed instead of silently understating exposure. These are raw instrument-price notionals; contract multipliers and account-currency conversion are intentionally not inferred.
 
+## Corrections and deterministic replay
+
+A broker correction is represented by a new `fill_corrections` record; the original `fills` row is never edited or deleted. The correction has a broker correction reference, target fill reference, action (`VOID` or `REPLACE`), reason, event time and optional replacement execution fields. Correction references are idempotent within account/environment. A correction transaction appends the correction and its position event, then rebuilds the affected position projection from immutable fills, the effective correction for each fill, and signed financing events. Rebuilds are deterministic and increment the projection version. Duplicate correction delivery is a no-op.
+
+Only broker-confirmed correction instructions may enter this path. A local operator's uncertainty is not grounds to void a fill. The initial model supports one effective correction per original fill; multi-stage correction chains and broker-specific correction ordering require explicit adapter contract semantics before use.
+
 ## Reconciliation and management posture
 
 - Compare the latest supplied broker position snapshot to local non-zero positions.
@@ -54,7 +61,7 @@ Given caller-supplied mark prices, aggregate signed exposure as `net_notional = 
 ## Known limitations and next gates
 
 - The first projection uses average cost and assumes a single quote currency. Add instrument contract specifications, multiplier-aware P&L and account-currency conversion before portfolio exposure is used for risk limits.
-- Corrections/reversals need a dedicated immutable correction event and deterministic projection rebuild from ordered source events. Do not edit or delete an original fill.
+- The first correction/replay implementation supports immutable VOID/REPLACE instructions. Multi-stage correction chains and deterministic broker correction ordering remain a follow-up.
 - Snapshot freshness, broker pagination/completeness, partial position snapshots and stale reads must be specified by each broker adapter. `VERIFY_AGAINST_BROKER_SPEC`.
 - Reconciliation currently persists quantity drift; it does not auto-correct local ledger data or flatten positions.
 - Add PostgreSQL integration tests for concurrent duplicate fill ingestion, per-position row locking, restart/rebuild, stale snapshot rejection, and concurrent reconciliation.
