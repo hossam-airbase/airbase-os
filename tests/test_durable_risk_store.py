@@ -32,6 +32,21 @@ class DurableRiskStoreTests(unittest.TestCase):
         self.assertTrue(self.store.release_reservation(first))
         self.assertFalse(self.store.release_reservation(first))
 
+    def test_dispatch_fence_blocks_after_kill_switch(self):
+        self.store.set_kill_switch("acct", "DEMO", True, "emergency stop", "operator")
+        decision = self.store.authorize_dispatch({
+            "account_id": "acct", "environment": "DEMO",
+            "idempotency_key": str(uuid4()),
+        })
+        self.assertEqual(decision, "BLOCKED")
+
+    def test_repeated_dispatch_authorization_becomes_uncertain(self):
+        payload = {"account_id": "acct", "environment": "DEMO",
+                   "idempotency_key": str(uuid4())}
+        self.assertEqual(self.store.authorize_dispatch(payload), "AUTHORIZED")
+        self.store.set_kill_switch("acct", "DEMO", True, "stop after dispatch", "operator")
+        self.assertEqual(self.store.authorize_dispatch(payload), "UNCERTAIN")
+
     def test_reservation_rejects_overcommit(self):
         self.store.reserve_exposure("acct","DEMO","EURUSD",str(uuid4()),
             Decimal("70"),Decimal("100"))
