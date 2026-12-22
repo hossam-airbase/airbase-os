@@ -112,6 +112,11 @@ class BrokerTruthReconciler:
             if item["direction"] not in ("BUY", "SELL"):
                 raise ValueError("Broker fill direction is not normalized.")
         position_instruments = set()
+        for order in truth.orders:
+            if str(order["status"]).upper() in ("FILLED", "CLOSED"):
+                if not any(fill["order_id"] == order["client_order_id"]
+                           for fill in truth.fills):
+                    raise ValueError("Terminal filled broker order has no fill in complete fill snapshot.")
         for item in truth.positions:
             if not item.get("instrument") or item.get("net_quantity") is None:
                 raise ValueError("Broker position snapshot is missing instrument/quantity.")
