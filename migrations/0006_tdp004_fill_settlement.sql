@@ -1,6 +1,7 @@
 -- TDP-004: link reservations to OMS orders and preserve fill-backed holds.
 BEGIN;
 ALTER TABLE risk_exposure_reservations ADD COLUMN IF NOT EXISTS order_id UUID;
+ALTER TABLE risk_exposure_reservations ALTER COLUMN status TYPE VARCHAR(40);
 ALTER TABLE risk_exposure_reservations
  DROP CONSTRAINT IF EXISTS risk_exposure_reservations_status_check;
 ALTER TABLE risk_exposure_reservations
