@@ -11,6 +11,7 @@ from airbase.domain import Direction, Environment, PlatformState, TradeIntent
 from airbase.lifecycle import LifecycleManager
 from airbase.oms import OrderManagementSystem
 from airbase.outbox import OutboxWorker
+from airbase.reconciliation import BrokerReconciler
 from airbase.risk import RiskGate, RiskPolicy
 
 
@@ -27,6 +28,7 @@ class VerticalSliceTests(unittest.TestCase):
             self.repository, self.risk, lambda: self.lifecycle.state
         )
         self.worker = OutboxWorker(self.repository, self.broker)
+        self.reconciler = BrokerReconciler(self.repository, self.broker)
 
     def tearDown(self):
         self.repository.close()
@@ -136,8 +138,9 @@ class VerticalSliceTests(unittest.TestCase):
         self.repository = OrderRepository(self.db_url)
         self.broker = SimulatedBroker(self.repository)
         self.worker = OutboxWorker(self.repository, self.broker)
-        report = self.worker.run_once()
-        self.assertEqual(report.acknowledged, 1)
+        self.reconciler = BrokerReconciler(self.repository, self.broker)
+        report = self.reconciler.run_once()
+        self.assertEqual(report.reconciled, 1)
         self.assertEqual(self.broker.list_orders(), broker_orders_before)
         self.assertEqual(self.repository.get_order(str(result.order_id))["status"], "ACCEPTED")
 
@@ -150,7 +153,19 @@ class VerticalSliceTests(unittest.TestCase):
         self.assertEqual(report.retried, 1)
         self.assertEqual(len(self.broker.list_orders()), 1)
 
-    def test_outbox_is_committed_with_order(self):
+    def test_outbox_dead_letters_after_bounded_attempts(self):
+        self.activate()
+        result = self.oms.submit(self.make_intent())
+        def fail(_event):
+            raise RuntimeError("permanent poison event")
+        report = OutboxWorker(
+            self.repository, self.broker, max_attempts=1, before_ack=fail
+        ).run_once()
+        self.assertEqual(report.dead_lettered, 1)
+        self.assertEqual(self.repository.get_order(str(result.order_id))["status"], "SUBMISSION_UNKNOWN")
+        self.assertEqual(self.repository.claim_outbox(), [])
+
+    def test_outbox_is_committed_with_order:
         self.activate()
         intent = self.make_intent()
         row, created = self.repository.create_or_get(intent, "SUBMISSION_PENDING")
