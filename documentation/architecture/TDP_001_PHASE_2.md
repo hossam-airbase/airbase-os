@@ -146,3 +146,12 @@ The second migration is idempotent for the lease columns to support environments
 - Acknowledgement is conditional on the lease token so an expired worker cannot acknowledge an event claimed by a newer worker.
 - Delivery is at-least-once, not exactly-once. Exactly-once across PostgreSQL and an external broker is not achievable through a local transaction; the stable client order reference and reconciliation close the duplicate-submission failure window.
 - The durable simulator is only a test adapter. It does not prove any real broker's idempotency, lookup consistency or order-retention guarantees.
+
+
+## Reconciliation and poison-event handling
+
+- The outbox worker applies bounded exponential retry. After the configured attempt limit, an event is dead-lettered and the associated order remains SUBMISSION_UNKNOWN; it is not silently discarded or automatically resubmitted.
+- Dead-lettered events are excluded from normal worker claims. Operational tooling must alert on their count and last_error.
+- BrokerReconciler independently inspects SUBMISSION_PENDING and SUBMISSION_UNKNOWN orders using the stable client-order reference.
+- If the broker confirms an order, the local order and associated outbox completion are committed atomically. If the broker cannot confirm it, the order remains unresolved; absence is not proof of non-submission.
+- Reconciliation can resolve a dead-lettered event when the simulated broker confirms the order. A future real broker adapter must implement this against verified broker query semantics (`VERIFY_AGAINST_BROKER_SPEC`).
