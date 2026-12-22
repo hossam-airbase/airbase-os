@@ -121,3 +121,28 @@ export AIRBASE_DATABASE_URL="postgresql+psycopg://USER:PASSWORD@HOST:5432/airbas
 ```
 
 Apply `migrations/0001_tdp001_phase2_postgresql.sql` with the deployment migration process before application startup. CI provisions an isolated PostgreSQL 16 service and runs the migration/integration test. Never use the CI test credentials outside the ephemeral test service.
+
+
+## Phase 2.1 — leased dispatch and durable simulator
+
+The implementation now includes:
+- An outbox lease (locked_until, lock_token, available_at) with bounded batch claims.
+- PostgreSQL row claims using SELECT FOR UPDATE SKIP LOCKED; this is used specifically for queue-style multi-consumer dispatch, not as a general consistency read. <Cite refs={["turn179038search0","turn179038search3"]}/>
+- Lease-token-conditional acknowledgement and retry scheduling with capped exponential backoff.
+- A persistent simulated_broker_orders table uniquely keyed by client_order_id.
+- At-least-once event delivery with idempotent simulator writes. If a process dies after the simulated broker commits but before the outbox acknowledgement, the next worker attempt returns the same simulated broker order.
+- The OMS now persists a risk-approved intent and returns SUBMISSION_PENDING; a separately supervised OutboxWorker performs dispatch. This makes queue ownership and broker I/O explicit.
+
+Apply migrations in order:
+1. migrations/0001_tdp001_phase2_postgresql.sql
+2. migrations/0002_tdp001_durable_simulator.sql
+
+The second migration is idempotent for the lease columns to support environments where the original Phase 2 migration already included them.
+
+### Operational constraints
+
+- Run one or more workers with a lease longer than the normal broker-call timeout. Lease expiry can cause concurrent redelivery; broker-side idempotency is therefore essential.
+- A worker must never hold a database transaction open while calling the broker.
+- Acknowledgement is conditional on the lease token so an expired worker cannot acknowledge an event claimed by a newer worker.
+- Delivery is at-least-once, not exactly-once. Exactly-once across PostgreSQL and an external broker is not achievable through a local transaction; the stable client order reference and reconciliation close the duplicate-submission failure window.
+- The durable simulator is only a test adapter. It does not prove any real broker's idempotency, lookup consistency or order-retention guarantees.
