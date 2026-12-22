@@ -87,6 +87,21 @@ class PostgreSQLPersistenceTests(unittest.TestCase):
         self.assertEqual(len(ids), 12)
         self.assertEqual(len(set(ids)), 12)
 
+    def test_oms_reads_persistent_kill_switch_before_entry(self):
+        from airbase.safety import DurableRiskStore
+        from airbase.oms import OrderManagementSystem
+        from airbase.risk import RiskGate, RiskPolicy
+        from airbase.domain import PlatformState
+        account = f"PG-KILL-{uuid4()}"
+        store = DurableRiskStore(self.repository.engine)
+        store.set_kill_switch(account, "DEMO", True, "operator emergency stop", "ci-operator")
+        oms = OrderManagementSystem(
+            self.repository, RiskGate(RiskPolicy(max_order_quantity=Decimal("1"))),
+            lambda: PlatformState.TRADING, safety_store=store
+        )
+        with self.assertRaisesRegex(PermissionError, "KILL_SWITCH_ACTIVE"):
+            oms.submit(self.intent(account, uuid4()))
+
     def test_durable_kill_switch_and_concurrent_reservation_limit(self):
         from airbase.safety import DurableRiskStore, ReservationLimitExceeded
         store = DurableRiskStore(self.repository.engine)
