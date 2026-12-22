@@ -32,7 +32,7 @@ class BrokerTruthReconciliationTests(unittest.TestCase):
         self.order_id = str(uuid4())
         self.reservation_id = self.store.reserve_exposure(
             self.account, "DEMO", "EURUSD", str(uuid4()),
-            Decimal("100"), Decimal("200"))
+            Decimal("200000"), Decimal("300000"))
         self.assertTrue(self.store.associate_order(self.reservation_id, self.order_id))
 
     def tearDown(self):
