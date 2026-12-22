@@ -4,7 +4,7 @@ from uuid import UUID
 
 from airbase.database import IdempotencyConflict, canonical_payload, payload_digest
 from airbase.domain import OrderStatus, TradeIntent
-from airbase.risk import RiskGate
+from airbase.risk import RiskContext, RiskGate
 
 
 @dataclass(frozen=True)
@@ -16,10 +16,12 @@ class OrderResult:
 
 
 class OrderManagementSystem:
-    def __init__(self, repository, risk_gate: RiskGate, get_state) -> None:
+    def __init__(self, repository, risk_gate: RiskGate, get_state,
+                 get_risk_context=None) -> None:
         self.repository = repository
         self.risk_gate = risk_gate
         self.get_state = get_state
+        self.get_risk_context = get_risk_context
 
     def submit(self, intent: TradeIntent) -> OrderResult:
         existing = self.repository.get_by_key(
@@ -32,11 +34,14 @@ class OrderManagementSystem:
                 )
             return self._to_result(existing)
 
-        approved, reason = self.risk_gate.evaluate(
-            intent, self.get_state(), live_entry_authorized=False
+        # Obtain one coherent account/risk snapshot before the decision. The
+        # provider is injected so the OMS remains independent of persistence.
+        context = self.get_risk_context() if self.get_risk_context else None
+        decision = self.risk_gate.evaluate_decision(
+            intent, self.get_state(), live_entry_authorized=False, context=context
         )
-        if not approved:
-            raise PermissionError(reason)
+        if not decision.approved:
+            raise PermissionError(decision.reason)
 
         row, _created = self.repository.create_or_get(
             intent, OrderStatus.SUBMISSION_PENDING.value
