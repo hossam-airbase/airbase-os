@@ -216,6 +216,25 @@ class OrderRepository:
             ).values(status=status, broker_order_id=broker_order_id, updated_at=now))
             return True
 
+    def block_entry_before_dispatch(self, event_id: str, lock_token: str,
+                                    order_id: str, reason: str) -> bool:
+        """Atomically block an unsent entry after the safety fence rejects it."""
+        now = datetime.now(timezone.utc)
+        with self.engine.begin() as conn:
+            result = conn.execute(update(outbox).where(
+                outbox.c.event_id == event_id,
+                outbox.c.lock_token == lock_token,
+                outbox.c.published_at.is_(None),
+            ).values(published_at=now, locked_until=None, lock_token=None,
+                     last_error=reason[:2000]))
+            if result.rowcount != 1:
+                return False
+            conn.execute(update(orders).where(
+                orders.c.order_id == order_id,
+                orders.c.status == "SUBMISSION_PENDING",
+            ).values(status="SUBMISSION_BLOCKED", updated_at=now))
+            return True
+
     def acknowledge_outbox(self, event_id: str, lock_token: str) -> bool:
         now = datetime.now(timezone.utc)
         with self.engine.begin() as conn:
