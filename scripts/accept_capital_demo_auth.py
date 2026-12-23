@@ -15,6 +15,13 @@ from airbase.capital_demo_session import (
 )
 
 
+def mask_account_id(account_id: str | None) -> str:
+    """Keep broker account identifiers out of shared CI logs."""
+    if not isinstance(account_id, str) or not account_id:
+        return "UNREPORTED"
+    return f"****{account_id[-4:]}" if len(account_id) > 4 else "****"
+
+
 def main() -> int:
     if os.environ.get("CAP_ENV", "").strip().lower() != "demo":
         print("REJECTED: CAP_ENV must be explicitly set to demo.")
@@ -55,11 +62,11 @@ def main() -> int:
 
     print("ACCEPTED: Capital.com DEMO authentication and account discovery")
     print("environment=DEMO")
-    print(f"active_account_id={active_account_id}")
+    print(f"active_account_id={mask_account_id(active_account_id)}")
     print(f"discovered_account_count={len(accounts)}")
     for index, account in enumerate(accounts, start=1):
         print(
-            f"account_{index}: id={account.account_id} "
+            f"account_{index}: id={mask_account_id(account.account_id)} "
             f"type={account.account_type} status={account.status} "
             f"currency={account.currency or 'UNREPORTED'}"
         )
