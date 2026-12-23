@@ -40,7 +40,7 @@ class CapitalDemoAccount:
 class CapitalDemoSession:
     cst: str
     security_token: str
-    active_account_id: str
+    active_account_id: str | None
     created_at: datetime
     last_activity_at: datetime
 
@@ -146,12 +146,11 @@ class CapitalDemoSessionProvider:
                 raise CapitalAPIError("CAPITAL_DEMO_AUTHENTICATION_REJECTED")
             cst = self._header(response.headers, "CST")
             security_token = self._header(response.headers, "X-SECURITY-TOKEN")
-            active_id = (response.payload.get("accountId")
-                         or response.payload.get("currentAccountId"))
-            if not active_id or active_id != self.expected_account_id:
-                raise CapitalAPIError("CAPITAL_DEMO_ACTIVE_ACCOUNT_MISMATCH")
+            # The POST /session response is used only to establish the
+            # ephemeral tokens. Verify the active account through the
+            # authenticated GET /session endpoint, as the truth adapter does.
             self._session = CapitalDemoSession(
-                cst, security_token, active_id, now, now,
+                cst, security_token, None, now, now,
             )
             self._account = None
             return self._session
@@ -159,9 +158,18 @@ class CapitalDemoSessionProvider:
     def discover_account(self) -> CapitalDemoAccount:
         with self._lock:
             session = self.authenticate()
+            headers = {"CST": session.cst, "X-SECURITY-TOKEN": session.security_token}
+            active_response = self.transport.request(
+                "GET", "/api/v1/session", headers,
+            )
+            if active_response.status_code != 200:
+                raise CapitalAPIError("CAPITAL_DEMO_ACTIVE_SESSION_CHECK_FAILED")
+            active_id = (active_response.payload.get("accountId")
+                         or active_response.payload.get("currentAccountId"))
+            if active_id != self.expected_account_id:
+                raise CapitalAPIError("CAPITAL_DEMO_ACTIVE_ACCOUNT_MISMATCH")
             response = self.transport.request(
-                "GET", "/api/v1/accounts",
-                {"CST": session.cst, "X-SECURITY-TOKEN": session.security_token},
+                "GET", "/api/v1/accounts", headers,
             )
             if response.status_code != 200:
                 raise CapitalAPIError("CAPITAL_DEMO_ACCOUNT_DISCOVERY_FAILED")
@@ -186,11 +194,18 @@ class CapitalDemoSessionProvider:
                 session.cst, session.security_token, session.active_account_id,
                 session.created_at, now,
             )
+            self._session = CapitalDemoSession(
+                session.cst, session.security_token, active_id,
+                session.created_at, now,
+            )
             return account
 
     def session_headers(self) -> dict[str, str]:
         with self._lock:
             session = self.authenticate()
+            if self._account is None:
+                self.discover_account()
+                session = self._session
             now = self.clock()
             self._session = CapitalDemoSession(
                 session.cst, session.security_token, session.active_account_id,
