@@ -1,7 +1,12 @@
+"""Durable simulated broker; deliberately has no real-broker transport."""
 from dataclasses import dataclass
 from uuid import uuid4
+from datetime import datetime, timezone
 
-from airbase.domain import TradeIntent
+from sqlalchemy import insert, select
+from sqlalchemy.exc import IntegrityError
+
+from airbase.database import simulated_broker_orders
 
 
 @dataclass(frozen=True)
@@ -11,17 +16,58 @@ class BrokerAcknowledgement:
 
 
 class SimulatedBroker:
-    """Local deterministic broker; it has no network or real-broker capability."""
+    """Persistent simulator keyed by stable client order ID.
 
-    def __init__(self) -> None:
-        self.submission_count = 0
-        self._by_key: dict[str, BrokerAcknowledgement] = {}
+    A broker acknowledgement is committed before it is returned. Replaying a
+    client ID after process restart returns the same simulated broker order.
+    """
 
-    def submit(self, intent: TradeIntent) -> BrokerAcknowledgement:
-        key = str(intent.idempotency_key)
-        if key in self._by_key:
-            return self._by_key[key]
-        self.submission_count += 1
-        ack = BrokerAcknowledgement(f"SIM-{uuid4()}", True)
-        self._by_key[key] = ack
-        return ack
+    def __init__(self, repository) -> None:
+        self.repository = repository
+        self.engine = repository.engine
+
+    def submit_event(self, event: dict) -> BrokerAcknowledgement:
+        client_id = str(event["client_order_id"])
+        existing = self.find_by_client_order_id(client_id)
+        if existing:
+            return existing
+        broker_id = f"SIM-{uuid4()}"
+        row = {
+            "broker_order_id": broker_id,
+            "client_order_id": client_id,
+            "account_id": event["account_id"],
+            "environment": event["environment"],
+            "instrument": event["instrument"],
+            "direction": event["direction"],
+            "quantity": event["quantity"],
+            "accepted": 1,
+            "created_at": datetime.now(timezone.utc),
+        }
+        try:
+            with self.engine.begin() as conn:
+                conn.execute(insert(simulated_broker_orders).values(**row))
+            return BrokerAcknowledgement(broker_id, True)
+        except IntegrityError:
+            # Another worker/process won the unique client reference race.
+            found = self.find_by_client_order_id(client_id)
+            if found is None:
+                raise
+            return found
+
+    def find_by_client_order_id(self, client_order_id: str) -> BrokerAcknowledgement | None:
+        with self.engine.connect() as conn:
+            row = conn.execute(select(simulated_broker_orders).where(
+                simulated_broker_orders.c.client_order_id == client_order_id
+            )).mappings().first()
+        if row is None:
+            return None
+        return BrokerAcknowledgement(row["broker_order_id"], bool(row["accepted"]))
+
+    def list_orders(self) -> dict[str, BrokerAcknowledgement]:
+        with self.engine.connect() as conn:
+            rows = conn.execute(select(simulated_broker_orders)).mappings().all()
+        return {
+            row["client_order_id"]: BrokerAcknowledgement(
+                row["broker_order_id"], bool(row["accepted"])
+            ) for row in rows
+        }
