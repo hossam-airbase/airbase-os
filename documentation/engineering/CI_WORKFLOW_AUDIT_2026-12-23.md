@@ -43,6 +43,26 @@ The existing actions use floating major tags (`actions/checkout@v4`, `actions/se
 5. Add dependency audit and SBOM generation with documented vulnerability triage.
 6. Verify branch protection, required checks and CODEOWNERS using repository administrator access.
 
+
+## Verification evidence
+
+The CI workflow changes passed on the exact pre-test-extension commit
+`111ac34599626c566956d26ac5e09dc8049fc9b5`:
+
+| Workflow event | Run ID | Result |
+|---|---:|---|
+| Python CI (push) | 51235793248 | success |
+| Python CI (pull request) | 51235800362 | success |
+| Web CI (pull request) | 51235800400 | success |
+
+The Python push job completed PostgreSQL service initialization, dependency consistency
+validation, source compilation and the full unit/PostgreSQL integration test command.
+The Web CI PR workflow completed successfully.
+
+A subsequent commit adds PostgreSQL-specific conflicting-fill and unrelated-integrity-error
+regressions. Those tests must pass on that new exact head before the updated branch is
+considered green. Prior green evidence is not transferable to a later commit SHA.
+
 ## Important limitation
 
 The workflow changes are now committed to the PR branch, but this document does not claim they have passed CI. CI evidence must be associated with the resulting exact head SHA. A green run does not establish broker acceptance or LIVE readiness.
