@@ -32,7 +32,11 @@ class CapitalDemoExecutionAdapterTests(unittest.TestCase):
     def make_adapter(self, transport, enabled=True):
         return CapitalDemoExecutionAdapter(
             transport, "redacted-cst", "redacted-security-token",
-            "DEMO-ACCOUNT-1", enabled=enabled,
+            "DEMO-ACCOUNT-1",
+            instrument_rules={"EURUSD": {
+                "min_size": "0.01", "max_size": "10", "size_step": "0.01"
+            }},
+            enabled=enabled,
         )
 
     def test_disabled_by_default_and_no_transport_call(self):
