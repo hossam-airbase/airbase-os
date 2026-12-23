@@ -392,8 +392,7 @@ class OrderRepository:
             current = conn.execute(select(orders.c.status).where(
                 orders.c.order_id == order_id
             )).scalar_one_or_none()
-            if current not in ("SUBMISSION_PENDING", "SUBMISSION_UNKNOWN",
-                               "PROTECTIVE_EXIT_UNKNOWN"):
+            if current not in ("SUBMISSION_PENDING", "SUBMISSION_UNKNOWN"):
                 return False
             _journal_order_transition(conn, self.engine, order_id, status,
                 "ORDER_BLOCKED_BEFORE_DISPATCH", "SAFETY_FENCE",
@@ -436,8 +435,15 @@ class OrderRepository:
                 outbox.c.published_at.is_(None),
             ).values(**values))
             if result.rowcount == 1 and dead:
+                current_status = conn.execute(select(order_lifecycle_heads.c.status).where(
+                    order_lifecycle_heads.c.order_id == order_id
+                )).scalar_one()
+                target = ("PROTECTIVE_EXIT_UNKNOWN"
+                          if current_status in ("PROTECTIVE_EXIT_PENDING",
+                                                 "PROTECTIVE_EXIT_UNKNOWN")
+                          else "SUBMISSION_UNKNOWN")
                 _journal_order_transition(conn, self.engine, order_id,
-                    "SUBMISSION_UNKNOWN", "OUTBOX_RETRY_EXHAUSTED", "OUTBOX",
+                    target, "OUTBOX_RETRY_EXHAUSTED", "OUTBOX",
                     payload={"attempts": int(current), "error": error[:256]})
             return result.rowcount == 1, dead
 
