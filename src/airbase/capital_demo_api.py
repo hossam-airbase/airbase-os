@@ -6,8 +6,8 @@ a shared encrypted session store with KMS-backed key management is deployed.
 """
 from __future__ import annotations
 
+import asyncio
 import json
-import re
 import time
 from threading import RLock
 from typing import Callable
@@ -18,6 +18,7 @@ from airbase.capital_demo_session import (
     CapitalDemoSessionProvider,
     UrllibCapitalDemoSessionTransport,
 )
+from airbase.safety_audit import SafetyAuthorizationError
 
 
 class CapitalDemoConnectionRegistry:
@@ -39,9 +40,9 @@ class CapitalDemoConnectionRegistry:
     def connect(self, subject: str, payload: dict) -> tuple:
         if not isinstance(payload, dict):
             raise ValueError("INVALID_REQUEST")
-        api_key = payload.get("api_key")
-        identifier = payload.get("identifier")
-        password = payload.get("api_password")
+        api_key, identifier, password = (
+            payload.get("api_key"), payload.get("identifier"), payload.get("api_password")
+        )
         if not all(isinstance(v, str) and v.strip() for v in (api_key, identifier, password)):
             raise ValueError("CAPITAL_CREDENTIALS_REQUIRED")
         credentials = CapitalDemoCredentials(api_key, identifier, password)
@@ -100,37 +101,34 @@ class CapitalDemoAccountApi:
             return
         headers = {k.lower(): v for k, v in scope.get("headers", [])}
         raw = headers.get(b"authorization", b"").decode("latin-1")
-        scheme, sep, token = raw.partition(" ")
-        if not sep or scheme.lower() != "bearer" or not token.strip():
+        scheme, separator, token = raw.partition(" ")
+        if not separator or scheme.lower() != "bearer" or not token.strip():
             await self._respond(send, 401, {"error": "AUTHENTICATION_REQUIRED"})
             return
         try:
-            claims = await __import__("asyncio").to_thread(
-                self.identity_verifier.verify, token.strip()
-            )
+            claims = await asyncio.to_thread(self.identity_verifier.verify, token.strip())
             subject = claims.get("sub")
             auth_time = claims.get("auth_time")
             if not isinstance(subject, str) or not subject or not isinstance(auth_time, (int, float)):
-                raise ValueError("IDENTITY_CLAIMS_INVALID")
-        except Exception:
+                raise SafetyAuthorizationError("FIREBASE_IDENTITY_CLAIMS_INVALID")
+        except SafetyAuthorizationError:
             await self._respond(send, 401, {"error": "IDENTITY_TOKEN_INVALID"})
+            return
+        except Exception:
+            await self._respond(send, 503, {"error": "IDENTITY_PROVIDER_UNAVAILABLE"})
             return
 
         try:
             if path == self.PREFIX + "/connect" and method == "POST":
                 body = await self._read_json(receive)
-                accounts, active_id = await __import__("asyncio").to_thread(
-                    self.registry.connect, subject, body
-                )
+                accounts, active_id = await asyncio.to_thread(self.registry.connect, subject, body)
                 await self._respond(send, 200, {
                     "environment": "DEMO", "accounts": [self._account(a) for a in accounts],
                     "broker_active_account_id": active_id, "selected_account_id": None,
                 })
                 return
             if path == self.PREFIX + "/accounts" and method == "GET":
-                accounts, active_id = await __import__("asyncio").to_thread(
-                    self.registry.discover, subject
-                )
+                accounts, active_id = await asyncio.to_thread(self.registry.discover, subject)
                 provider = self.registry._get(subject)
                 selected = provider.verified_account
                 await self._respond(send, 200, {
@@ -144,9 +142,7 @@ class CapitalDemoAccountApi:
                 account_id = body.get("account_id")
                 if not isinstance(account_id, str) or not account_id.strip():
                     raise ValueError("ACCOUNT_SELECTION_REQUIRED")
-                selected = await __import__("asyncio").to_thread(
-                    self.registry.activate, subject, account_id
-                )
+                selected = await asyncio.to_thread(self.registry.activate, subject, account_id)
                 await self._respond(send, 200, {
                     "environment": "DEMO", "selected_account": self._account(selected),
                     "verified_active": True,
@@ -156,8 +152,7 @@ class CapitalDemoAccountApi:
                 self.registry.disconnect(subject)
                 await self._respond(send, 200, {"disconnected": True})
                 return
-            await self._respond(send, 405 if path.startswith(self.PREFIX) else 404,
-                                {"error": "METHOD_NOT_ALLOWED"})
+            await self._respond(send, 405, {"error": "METHOD_NOT_ALLOWED"})
         except LookupError as exc:
             await self._respond(send, 409, {"error": str(exc)})
         except ValueError as exc:
