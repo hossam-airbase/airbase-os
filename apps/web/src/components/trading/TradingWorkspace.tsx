@@ -58,7 +58,7 @@ function BlotterPanel() {
     <section className="atp-panel atp-blotter" aria-labelledby="atp-blotter-title">
       <header className="atp-panel-heading"><div><span className="atp-eyebrow">POSITION CONTROL</span><h2 id="atp-blotter-title">Positions &amp; orders</h2></div><span className="atp-badge atp-badge--muted">NOT CONNECTED</span></header>
       <div className="atp-blotter__tabs" role="group" aria-label="Blotter views">
-        <button type="button" className="is-active" aria-pressed="true">Positions <span>0</span></button>
+        <button type="button" className="is-active" aria-pressed="true">Positions <span>—</span></button>
         <button type="button" disabled aria-pressed="false">Working orders</button>
         <button type="button" disabled aria-pressed="false">Executions</button>
       </div>

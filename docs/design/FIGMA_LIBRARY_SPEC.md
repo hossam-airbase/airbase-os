@@ -35,7 +35,7 @@ Exact palette values live in DESIGN.md and are mirrored in apps/web/src/app/desi
 ### ATP / Space & Shape
 
 - Spacing: 4, 8, 12, 16, 20, 24, 32, 40 px.
-- Radius: 3, 5, 8, 12, 16 px.
+- Radius: 2, 4, 6, 8 px; pill radius only for status-dot containers.
 - Elevation: levels 1, 2, 3, matched to CSS tokens.
 
 ### ATP / Glass Preference
@@ -75,13 +75,17 @@ All components need visible keyboard-focus variants. Status and trade side are n
 
 Three columns: watchlist, central market column, order entry. Central market combines chart and depth. Positions/orders blotter spans full width. Header/control rail may use glass; every data panel is opaque.
 
-### Laptop 1280 × 800
+### Laptop 1024–1150 px
 
-Keep watchlist and market in the first row. Move ticket below market panels and let the blotter span the workspace. Account/environment context remains visible.
+Use a split pane: central market view and order ticket remain side-by-side; watchlist moves below the market pane and the blotter spans the full workspace. Keep account/environment context visible.
+
+### Desktop-width laptop / 1280 × 800
+
+Retain the three-column arrangement when the actual content container can satisfy the watchlist, market and ticket minimums. Re-compose at the container breakpoint rather than relying only on viewport width.
 
 ### Tablet / foldable
 
-Use one primary pane plus persistent selection state. On regular-width foldables, transition to a split pane without resetting ticket draft, instrument, timeframe, or filters.
+At a usable content width around 720 px or more, preserve a split market/ticket pane where each side remains readable; move the watchlist below the market panel. At narrower widths, stack the panels. Preserve ticket draft, selected instrument, timeframe, and filters when moving between compositions.
 
 ### Mobile 390 × 844
 

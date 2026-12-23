@@ -4,11 +4,12 @@
   --atp-font-ui: "IBM Plex Sans", "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
   --atp-font-data: "IBM Plex Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
   --atp-space-1: 4px; --atp-space-2: 8px; --atp-space-3: 12px; --atp-space-4: 16px;
-  --atp-space-5: 20px; --atp-space-6: 24px; --atp-space-8: 32px; --atp-space-10: 40px;
-  --atp-radius-xs: 3px; --atp-radius-sm: 5px; --atp-radius-md: 8px; --atp-radius-lg: 12px; --atp-radius-xl: 16px;
-  --atp-elevation-1: 0 1px 2px rgb(0 0 0 / 18%);
-  --atp-elevation-2: 0 8px 24px rgb(0 0 0 / 22%);
-  --atp-elevation-3: 0 18px 48px rgb(0 0 0 / 28%);
+  --atp-space-5: 20px; --atp-space-6: 24px; --atp-space-8: 32px; --atp-space-10: 40px; --atp-space-12: 48px;
+  --atp-radius-xs: 2px; --atp-radius-sm: 4px; --atp-radius-md: 6px; --atp-radius-lg: 8px; --atp-radius-xl: 8px;
+  --atp-elevation-1: 0 1px 2px rgb(0 0 0 / 12%);
+  --atp-elevation-2: 0 8px 24px rgb(0 0 0 / 18%);
+  --atp-elevation-3: 0 18px 48px rgb(0 0 0 / 26%);
+  --atp-panel-padding: 20px; --atp-row-height: 48px; --atp-table-header-height: 40px; --atp-control-height: 40px;
   --atp-glass-alpha: .84; --atp-glass-blur: 16px;
 }
 .atp-workspace {

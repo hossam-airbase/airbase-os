@@ -59,7 +59,7 @@
 .atp-ticket__form { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
 .atp-field { display:grid; min-width:0; gap:5px; color:var(--atp-text-secondary); font-size:10px; font-weight:600; }
 .atp-field--full { grid-column:1 / -1; } .atp-field small { color:var(--atp-text-muted); font-size:9px; font-weight:400; }
-.atp-field input,.atp-field select { width:100%; min-width:0; min-height:36px; }
+.atp-field input,.atp-field select { width:100%; min-width:0; min-height:var(--atp-control-height,40px); }
 .atp-side-selector { display:grid; grid-template-columns:1fr 1fr; gap:5px; min-width:0; margin:0; padding:0; border:0; }
 .atp-side-selector legend { grid-column:1 / -1; margin-bottom:5px; color:var(--atp-text-secondary); font-size:10px; font-weight:600; }
 .atp-side-option { min-height:36px; border:1px solid var(--atp-border); border-radius:var(--atp-radius-sm); background:transparent; color:var(--atp-text-secondary); font-size:11px; }
@@ -72,7 +72,7 @@
 .atp-blotter__tabs button.is-active { border-color:var(--atp-border); background:var(--atp-elevated); color:var(--atp-text); }
 .atp-blotter__tabs span { padding-left:4px; color:var(--atp-text-muted); font-family:var(--atp-font-data); }
 .atp-blotter__table-wrap { overflow-x:auto; } .atp-blotter table { width:100%; border-collapse:collapse; text-align:left; }
-.atp-blotter th { padding:9px; border-bottom:1px solid var(--atp-border); color:var(--atp-text-secondary); font:600 9px var(--atp-font-data); white-space:nowrap; }
+.atp-blotter th { height:var(--atp-table-header-height,40px); padding:0 9px; border-bottom:1px solid var(--atp-border); color:var(--atp-text-secondary); font:600 9px var(--atp-font-data); white-space:nowrap; }
 .atp-blotter td { padding:0; } .atp-blotter td .atp-empty-state { min-height:120px; }
 .atp-confirmation { display:grid; gap:12px; }
 .atp-confirmation__header { display:flex; align-items:flex-start; justify-content:space-between; gap:10px; }
@@ -91,14 +91,15 @@
 .atp-confirmation__account strong { color:var(--atp-text); font-size:10px; } .atp-confirmation__account p { margin:3px 0 0; color:var(--atp-text-secondary); font-size:9px; line-height:1.5; }
 .atp-confirmation__actions { display:grid; gap:7px; }
 .atp-workspace__footer { display:flex; justify-content:space-between; gap:12px; padding:8px 2px 0; color:var(--atp-text-muted); font:9px var(--atp-font-data); }
-.atp-workspace[data-density="command"] { gap:10px; }
+.atp-workspace[data-density="command"] { --atp-panel-padding:12px; --atp-row-height:30px; --atp-table-header-height:30px; --atp-control-height:32px; gap:10px; }
 .atp-workspace[data-density="command"] .atp-workspace-grid { gap:8px; grid-template-columns:minmax(150px,.65fr) minmax(340px,1.75fr) minmax(260px,1fr); }
-.atp-workspace[data-density="command"] .atp-panel,.atp-workspace[data-density="command"] .atp-ticket,.atp-workspace[data-density="command"] .atp-confirmation { padding:10px; }
+.atp-workspace[data-density="command"] .atp-panel,.atp-workspace[data-density="command"] .atp-ticket,.atp-workspace[data-density="command"] .atp-confirmation { padding:var(--atp-panel-padding); }
 .atp-workspace[data-density="command"] .atp-chart-canvas { min-height:210px; }
 .atp-workspace[data-density="command"] .atp-empty-state { min-height:110px; }
 .atp-workspace[data-density="command"] .atp-panel-heading { margin-bottom:8px; }
+.atp-workspace[data-density="focused"] { --atp-panel-padding:20px; --atp-row-height:48px; --atp-table-header-height:40px; --atp-control-height:40px; }
 .atp-workspace[data-density="focused"] .atp-workspace-grid { gap:14px; }
-.atp-workspace[data-density="focused"] .atp-panel,.atp-workspace[data-density="focused"] .atp-ticket,.atp-workspace[data-density="focused"] .atp-confirmation { padding:18px; }
+.atp-workspace[data-density="focused"] .atp-panel,.atp-workspace[data-density="focused"] .atp-ticket,.atp-workspace[data-density="focused"] .atp-confirmation { padding:var(--atp-panel-padding); }
 .atp-workspace[data-density="focused"] .atp-chart-canvas { min-height:320px; }
 @media (max-width:1150px) {
   .atp-workspace__header { align-items:flex-start; flex-direction:column; }
