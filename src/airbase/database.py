@@ -101,14 +101,17 @@ def _journal_order_transition(conn, engine: Engine, order_id: str, to_status: st
         raise RuntimeError(f"Missing lifecycle head for order {order_id}")
     current = str(head["status"])
     if current != to_status:
-        OrderLifecycleJournal(engine)._transition_in_transaction(
+        journal = object.__new__(OrderLifecycleJournal)
+        journal.engine = engine
+        journal._transition_in_transaction(
             conn, order_id, int(head["aggregate_version"]), to_status, event_type,
             source=source, actor="airbase-order-repository", payload=payload or {},
             correlation_id=None, causation_id=None,
         )
-    values = {"broker_order_id": broker_order_id,
-              "updated_at": datetime.now(timezone.utc)}
-    if current == to_status:
+    values = {"updated_at": datetime.now(timezone.utc)}
+    if broker_order_id is not None:
+        values["broker_order_id"] = broker_order_id
+    if current == to_status and len(values) > 1:
         conn.execute(update(orders).where(orders.c.order_id == order_id).values(**values))
     return current != to_status
 
@@ -338,8 +341,14 @@ class OrderRepository:
             ).values(published_at=now, locked_until=None, lock_token=None))
             if result.rowcount != 1:
                 return False
+            current = conn.execute(select(order_lifecycle_heads.c.status).where(
+                order_lifecycle_heads.c.order_id == order_id
+            )).scalar_one()
+            target = status
+            if current == "PROTECTIVE_EXIT_PENDING" and status == "SUBMISSION_UNKNOWN":
+                target = "PROTECTIVE_EXIT_UNKNOWN"
             _journal_order_transition(
-                conn, self.engine, order_id, status, "BROKER_SUBMISSION_ACKNOWLEDGED",
+                conn, self.engine, order_id, target, "BROKER_SUBMISSION_ACKNOWLEDGED",
                 "DISPATCH", broker_order_id=broker_order_id,
             )
             return True
