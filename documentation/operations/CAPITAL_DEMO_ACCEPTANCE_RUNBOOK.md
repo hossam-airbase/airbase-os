@@ -50,7 +50,7 @@ This is a manual test with an operator watching the Capital.com platform and Air
 2. Enable the adapter for this single controlled test window only. The adapter must remain unregistered with the generic outbox worker.
 3. Submit exactly one market-position request.
 4. Persist the returned `dealReference` as an unresolved submission. Do not classify it as accepted or filled.
-5. Query the confirmation endpoint using that reference. Record `status`, `dealStatus`, `dealId`, `affectedDeals`, size, direction and price where supplied.
+5. Query the confirmation endpoint using that reference. Record `status`, `dealStatus`, `dealId`, `affectedDeals`, size, direction and price where supplied. The `CapitalDemoLifecycleReconciler` may apply only an explicit accepted/rejected result to the lifecycle journal; incomplete or multi-deal results remain unresolved.
 6. Independently query the position list and single-position endpoint. Confirm account, deal identity, epic, direction and size.
 7. If confirmation is rejected, record the broker rejection and verify no open position exists.
 8. If confirmation is ambiguous or unavailable, stop. Keep the Airbase order unresolved and its risk reservation retained. Do not retry.
