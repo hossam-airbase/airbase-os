@@ -12,7 +12,7 @@ The provider does not place, amend, or close orders. OMS, durable risk reservati
 - Immutable typed credentials, account and session records.
 - Transport is injected for deterministic contract tests.
 - Production transport pins every request to the official DEMO host.
-- Session creation is serialized with an in-process reentrant lock.
+- Session creation is serialized with an in-process reentrant lock. Concurrent callers share one successful session creation; this is not a distributed lock.
 - Session reuse expires conservatively after nine minutes of provider-observed inactivity, ahead of Capital.com's documented ten-minute inactivity limit.
 - Authentication requires both CST and X-SECURITY-TOKEN response headers and exact active-account match.
 - Discovery requires exactly one matching account with status ENABLED and accountType CFD.
@@ -48,6 +48,13 @@ Never store CST or X-SECURITY-TOKEN as long-lived GitHub secrets. They are ephem
 4. Confirm logs contain no credential or session-token material.
 5. Verify wrong-account, disabled-account and non-CFD scenarios fail closed.
 6. Keep `CAP_ALLOW_TRADING=false` until a separate supervised DEMO execution acceptance is approved.
+
+### Automated session acceptance
+- Missing CST or X-SECURITY-TOKEN: authentication fails closed.
+- At the nine-minute provider-idle boundary: a fresh authentication is required before returning session headers.
+- Before the idle boundary: the current session is reused.
+- Eight concurrent callers: one authentication request is made and all callers receive the same established session.
+- The concurrency guarantee is process-local. Multi-process session ownership remains a deployment blocker, not something this test claims to solve.
 
 ## Broker specification caveats
 `VERIFY_AGAINST_BROKER_SPEC`: response header case/availability, account-switch behavior, inactivity semantics, session concurrency across processes, rate limits and any session renewal endpoint. The implementation serializes only within one process; multi-worker deployments must use a single session owner or a distributed lease before sharing session state.
