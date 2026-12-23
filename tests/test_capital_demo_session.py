@@ -42,6 +42,10 @@ def auth_response(account="DEMO-1", headers=None, status=200, token_suffix=""):
     return CapitalDemoHTTPResponse(status, response_headers, {"accountId": account})
 
 
+def active_session_response(account="DEMO-1"):
+    return CapitalDemoHTTPResponse(200, {}, {"accountId": account})
+
+
 def accounts_response(account_type="CFD", status="ENABLED"):
     return CapitalDemoHTTPResponse(200, {}, {"accounts": [{
         "accountId": "DEMO-1", "accountType": account_type,
@@ -60,7 +64,7 @@ class CapitalDemoSessionProviderTests(unittest.TestCase):
         transport = FakeTransport([auth_response()])
         provider = self.provider(transport)
         session = provider.authenticate()
-        self.assertEqual(session.active_account_id, "DEMO-1")
+        self.assertIsNone(session.active_account_id)
         method, path, headers, payload = transport.calls[0]
         self.assertEqual((method, path), ("POST", "/api/v1/session"))
         self.assertEqual(headers, {"X-CAP-API-KEY": "api-key"})
@@ -70,25 +74,31 @@ class CapitalDemoSessionProviderTests(unittest.TestCase):
         })
 
     def test_discovers_exact_enabled_cfd_account(self):
-        transport = FakeTransport([auth_response(), accounts_response()])
+        transport = FakeTransport([auth_response(), active_session_response(), accounts_response()])
         provider = self.provider(transport)
         account = provider.discover_account()
         self.assertEqual(account.account_id, "DEMO-1")
         self.assertEqual(account.account_type, "CFD")
         self.assertEqual(provider.verified_account, account)
-        self.assertEqual(transport.calls[1][2], {
+        self.assertEqual(transport.calls[1][1], "/api/v1/session")
+        self.assertEqual(transport.calls[2][1], "/api/v1/accounts")
+        self.assertEqual(transport.calls[2][2], {
             "CST": "cst-secret", "X-SECURITY-TOKEN": "security-secret",
         })
 
-    def test_rejects_active_account_mismatch_before_discovery(self):
-        transport = FakeTransport([auth_response(account="OTHER")])
+    def test_rejects_active_account_mismatch_during_discovery(self):
+        transport = FakeTransport([
+            auth_response(), active_session_response(account="OTHER")
+        ])
         with self.assertRaisesRegex(CapitalAPIError, "ACTIVE_ACCOUNT_MISMATCH"):
-            self.provider(transport).authenticate()
-        self.assertEqual(len(transport.calls), 1)
+            self.provider(transport).discover_account()
+        self.assertEqual(len(transport.calls), 2)
 
     def test_rejects_non_cfd_or_disabled_account(self):
         for response in (accounts_response("SPREADBET"), accounts_response(status="DISABLED")):
-            provider = self.provider(FakeTransport([auth_response(), response]))
+            provider = self.provider(FakeTransport([
+                auth_response(), active_session_response(), response
+            ]))
             with self.assertRaisesRegex(CapitalAPIError, "NOT_ENABLED_CFD"):
                 provider.discover_account()
 
