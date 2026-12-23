@@ -226,6 +226,15 @@ class PostgreSQLPositionLedgerTests(unittest.TestCase):
             f"recovered_order={recovered_hold['order_id']!r}, "
             f"matching={len(matching_holds)}"
         ))
+        with self.orders.engine.connect() as conn:
+            prior_settlement = conn.execute(select(settlements).where(
+                settlements.c.account_id == self.account,
+                settlements.c.environment == "DEMO",
+                settlements.c.broker_fill_id == fill.broker_fill_id,
+            )).mappings().first()
+        self.assertIsNone(prior_settlement, (
+            "Settlement must not exist before the crash-window recovery operation."
+        ))
         self.assertTrue(settlement.record_fill(
             self.account, "DEMO", order_id, fill.broker_fill_id, Decimal("0.6")))
 
