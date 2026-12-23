@@ -106,6 +106,18 @@ class CapitalDemoExecutionAdapter:
         if environment != "DEMO" or account_id != self.expected_account_id:
             raise PermissionError("CAPITAL_DEMO_SCOPE_MISMATCH")
 
+    def _verify_account_scope(self) -> None:
+        session = self.transport.request("GET", "/api/v1/session", self.headers)
+        accounts_response = self.transport.request("GET", "/api/v1/accounts", self.headers)
+        active_id = session.get("accountId") or session.get("currentAccountId")
+        accounts = accounts_response.get("accounts")
+        if active_id != self.expected_account_id or not isinstance(accounts, list):
+            raise PermissionError("CAPITAL_DEMO_ACTIVE_ACCOUNT_UNVERIFIED")
+        matches = [item for item in accounts
+                   if item.get("accountId") == self.expected_account_id]
+        if len(matches) != 1 or matches[0].get("status") != "ENABLED":
+            raise PermissionError("CAPITAL_DEMO_ACCOUNT_NOT_ENABLED")
+
     @staticmethod
     def _positive_decimal(value, field: str) -> Decimal:
         try:
@@ -126,8 +138,12 @@ class CapitalDemoExecutionAdapter:
             raise ValueError("A broker-verified instrument epic is required")
         if direction not in {"BUY", "SELL"}:
             raise ValueError("direction must be BUY or SELL")
+        self._verify_account_scope()
         size = self._positive_decimal(order.get("size"), "size")
-        payload = {"epic": epic, "direction": direction, "size": float(size)}
+        broker_size = float(size)
+        if Decimal(str(broker_size)) != size:
+            raise ValueError("size exceeds safe JSON numeric precision")
+        payload = {"epic": epic, "direction": direction, "size": broker_size}
         # Protective parameters are intentionally excluded until instrument-
         # specific stop-distance/precision semantics are verified.
         response = self.transport.request("POST", "/api/v1/positions",
@@ -139,8 +155,11 @@ class CapitalDemoExecutionAdapter:
         return CapitalDemoSubmission(reference)
 
     def confirm_submission(self, deal_reference: str) -> CapitalDemoConfirmation:
+        if not self.enabled:
+            raise PermissionError("CAPITAL_DEMO_EXECUTION_DISABLED")
         if not isinstance(deal_reference, str) or not deal_reference:
             raise ValueError("deal_reference is required")
+        self._verify_account_scope()
         response = self.transport.request(
             "GET", f"/api/v1/confirms/{deal_reference}", self.headers)
         status = response.get("status")
@@ -162,6 +181,7 @@ class CapitalDemoExecutionAdapter:
         self._require_enabled(account_id, environment)
         if not isinstance(deal_id, str) or not deal_id:
             raise ValueError("deal_id is required")
+        self._verify_account_scope()
         position = self.transport.request(
             "GET", f"/api/v1/positions/{deal_id}", self.headers)
         raw_position = position.get("position") or {}
