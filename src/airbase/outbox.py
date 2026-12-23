@@ -7,6 +7,7 @@ from typing import Callable
 
 from airbase.domain import OrderStatus
 from airbase.emergency_exit import EmergencyExitRejected
+from airbase.order_lifecycle import OrderLifecycleJournal
 
 logger = logging.getLogger(__name__)
 
@@ -30,6 +31,9 @@ class OutboxWorker:
                  protective_exit_validator: Callable[[dict], None] | None = None) -> None:
         self.repository = repository
         self.broker = broker
+        self.lifecycle_journal = OrderLifecycleJournal(repository.engine)
+        # Repair a process crash after the order projection committed but before its journal event.
+        self.lifecycle_journal.reconcile_all()
         self.lease_seconds = lease_seconds
         self.max_backoff_seconds = max_backoff_seconds
         self.max_attempts = max_attempts
@@ -151,6 +155,9 @@ class OutboxWorker:
                     else OrderStatus.SUBMISSION_UNKNOWN.value,
                     ack.broker_order_id,
                 ):
+                    current_order = self.repository.get_order(event["aggregate_id"])
+                    if current_order is not None:
+                        self.lifecycle_journal.ensure_initialized(current_order, source="DISPATCH")
                     acknowledged += 1
                 else:
                     stale += 1
