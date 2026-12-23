@@ -1,4 +1,4 @@
-# Airbase OS Web — architecture and UX specification
+# Airbase Trader Pro Web — architecture and UX specification
 
 **Status:** authenticated Firebase workspace and Capital.com DEMO account-selection vertical slice implemented. Deployment and live broker acceptance remain pending. No LIVE execution is enabled.
 

@@ -1,4 +1,4 @@
-# Capital.com DEMO — Authenticated Workspace Connection Runbook
+# Airbase Trader Pro — Capital.com DEMO Authenticated Workspace Connection Runbook
 
 ## Prerequisites
 
