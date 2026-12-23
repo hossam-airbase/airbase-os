@@ -6,6 +6,7 @@ Airbase's server-side grants. Client role claims are never trusted.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 from dataclasses import dataclass
 from typing import Callable, Iterable, Optional
@@ -65,9 +66,12 @@ class AirbaseAuthenticationMiddleware:
                 await self._respond(send, 401, "AUTHENTICATION_REQUIRED")
                 return
 
-            operator = self.authorizer.authorize(
-                credential.strip(), policy.permission,
-                policy.account_id, policy.environment,
+            operator = await asyncio.to_thread(
+                self.authorizer.authorize,
+                credential.strip(),
+                policy.permission,
+                policy.account_id,
+                policy.environment,
             )
             if not operator.subject or not operator.issuer or not operator.session_id:
                 raise SafetyAuthorizationError("AUTHENTICATED_OPERATOR_CLAIMS_INVALID")

@@ -31,3 +31,4 @@
 
 - Web foundation: Next.js App Router + React + TypeScript in `apps/web`; Firebase client SDK is modular and configured for memory-only auth persistence. Browser identity is not trading authority. A persistent server-managed session cookie requires a separate CSRF/revocation review.
 - Web UX: risk-first workstation hierarchy with explicit disconnected/degraded states, responsive navigation, accessible focus/reduced-motion behavior, and no fabricated account/performance data.
+\n- API identity integration: `AirbaseApiApplication` exposes a minimal `/api/v1/identity/me` endpoint that verifies Firebase bearer tokens without granting account permissions. Next.js proxies `/api/*` to server-only `AIRBASE_API_ORIGIN`; browser tokens are not persisted and are never sent to a cross-origin API destination directly.\n

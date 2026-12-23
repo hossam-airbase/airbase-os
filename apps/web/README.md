@@ -4,7 +4,7 @@ Next.js App Router frontend for Airbase OS identity entry and the first operatio
 
 ## Stack
 
-- Next.js 16.5.3 (Active LTS), React 19.2, TypeScript 5.9.
+- Next.js 16.5.3 (Active LTS), React 19.3.1, TypeScript 5.9.
 - Firebase JavaScript SDK 13.5.1 modular API.
 - Node.js 24.12 or newer (required by the selected Firebase SDK release).
 - CSS design tokens and semantic components; no UI framework lock-in.
@@ -24,14 +24,14 @@ Enable Google and Email/Password providers in Firebase Authentication and add th
 
 - Firebase Auth uses `inMemoryPersistence`; the SDK does not persist the browser auth session to localStorage or IndexedDB.
 - A page reload requires the operator to authenticate again. This is intentional until the server-managed Firebase session-cookie flow is implemented and accepted.
-- The client requests a fresh Firebase ID token only when calling the Airbase API. It sends the token in the Authorization header over TLS and disables browser caching/ambient cookies.
+- The client requests a fresh Firebase ID token only when calling the Airbase API. It sends the token in the Authorization header to a same-origin `/api/*` route. Next.js proxies that route server-side to `AIRBASE_API_ORIGIN`; the destination must use HTTPS outside local development. Browser caching, ambient cookies and redirects are disabled.
 - Never put Firebase Admin service-account credentials, Capital.com credentials, or other secrets in `NEXT_PUBLIC_*` variables.
 - The Firebase web configuration is public client configuration, not an authorization secret.
 - Firebase authentication does not create Airbase operator grants, connect a broker, or authorize DEMO/LIVE trading.
 
 ## Current integration boundary
 
-The frontend contains an authenticated API client, but the backend ASGI middleware is not yet mounted in a running API application and account-discovery routes are not yet available. Until that backend work is complete, the workspace deliberately reports API and broker connectivity as unavailable; it does not display fabricated account balances or trade data.
+The frontend now calls `GET /api/v1/identity/me` through a same-origin Next.js proxy. The runnable `airbase-api` ASGI service independently verifies the Firebase ID token using Firebase Admin Application Default Credentials and returns minimal identity metadata. This proves authentication only; it does not grant account permissions. Protected account routes still require the separately injected Airbase grant authorizer and route-policy resolver; account discovery and broker data routes are not yet available. Until that backend work is complete, the workspace deliberately reports API and broker connectivity as unavailable; it does not display fabricated account balances or trade data.
 
 ## Design direction
 

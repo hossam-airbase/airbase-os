@@ -10,6 +10,7 @@ from sqlalchemy import create_engine
 from airbase.firebase_authorizer import (
     FirebaseAdminTokenVerifier,
     FirebaseProjectConfig,
+    FirebaseVerificationUnavailable,
     FirebaseSafetyAuthorizer,
     SQLAlchemyOperatorGrantRepository,
     firebase_identity_metadata,
@@ -171,6 +172,25 @@ class FirebaseAuthorizerTests(unittest.TestCase):
             verifier = FirebaseAdminTokenVerifier(PROJECT)
             with self.assertRaisesRegex(
                 SafetyAuthorizationError, "FIREBASE_REQUIRED_CLAIMS_INVALID"
+            ):
+                verifier.verify("firebase-token")
+
+
+    def test_firebase_certificate_fetch_failure_is_infrastructure_unavailable(self):
+        class CertificateFetchError(Exception):
+            pass
+
+        class FakeAuth:
+            @staticmethod
+            def verify_id_token(token, app=None, check_revoked=False, clock_skew_seconds=0):
+                raise CertificateFetchError("certificate endpoint unavailable")
+
+        fake_module = ModuleType("firebase_admin")
+        fake_module.auth = FakeAuth
+        with patch.dict(sys.modules, {"firebase_admin": fake_module}):
+            verifier = FirebaseAdminTokenVerifier(PROJECT)
+            with self.assertRaisesRegex(
+                FirebaseVerificationUnavailable, "FIREBASE_VERIFICATION_UNAVAILABLE"
             ):
                 verifier.verify("firebase-token")
 

@@ -1,0 +1,18 @@
+FROM python:3.11-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    AIRBASE_API_HOST=0.0.0.0 \
+    AIRBASE_API_PORT=8080
+
+WORKDIR /app
+
+COPY pyproject.toml ./
+COPY src ./src
+
+RUN python -m pip install --no-cache-dir --upgrade pip \
+    && python -m pip install --no-cache-dir ".[firebase,api]"
+
+EXPOSE 8080
+
+CMD ["airbase-api"]

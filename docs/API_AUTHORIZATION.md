@@ -2,7 +2,7 @@
 
 **Status:** framework-neutral ASGI middleware and audited grant controller implemented. Production route wiring, database-role provisioning, first-owner bootstrap execution, real Firebase sign-in acceptance, and persistent browser-session design remain deployment gates. The development Firebase project and Web App are provisioned.
 
-## Request authentication flow
+## Identity endpoint\n\n`GET /api/v1/identity/me` accepts a Firebase ID token in the Bearer header, verifies it with the configured Firebase verifier, and returns only `subject`, `issuer`, `auth_time`, `authenticated=true`, and `authorization=not_evaluated`. It does not return email, token contents, custom claims, account IDs or permissions. It is an identity proof endpoint, not an authorization endpoint.\n\nThe web app calls it through the same-origin Next.js `/api/*` proxy. Configure server-only `AIRBASE_API_ORIGIN`; it must be HTTPS outside local development. Browser requests do not persist tokens or use ambient cookies.\n\n## Request authentication flow
 
 ```text
 HTTP request

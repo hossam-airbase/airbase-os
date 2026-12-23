@@ -1,6 +1,6 @@
 # Airbase OS Web — architecture and UX specification
 
-**Status:** initial Firebase identity UI and responsive workspace shell implemented. Backend API route mounting and persistent server-managed sessions remain separate acceptance gates.
+**Status:** initial Firebase identity UI and responsive workspace shell implemented. Protected account API route composition and persistent server-managed sessions remain separate acceptance gates; Firebase identity verification is exposed through the runnable ASGI service.
 
 ## Product role
 
@@ -21,11 +21,11 @@ The selected framework and SDK versions reflect the current stable release line 
 1. Browser loads public Firebase Web App configuration from NEXT_PUBLIC_FIREBASE_*.
 2. Firebase Auth signs in through Google or Email/Password.
 3. The client stores Firebase auth state in memory only (inMemoryPersistence); no ID token is persisted in localStorage or IndexedDB.
-4. The authenticated API client obtains a current ID token on demand and sends it as a Bearer token to the configured Airbase API over TLS.
+4. The authenticated API client obtains a current ID token on demand and sends it as a Bearer token to the same-origin `/api/*` route. Next.js proxies the request server-side to `AIRBASE_API_ORIGIN`, which must use HTTPS outside local development.
 5. Backend Firebase Admin verification validates signature, issuer, audience, expiry and revocation.
 6. Airbase resolves exact server-side operator grants for account, environment and permission. Firebase custom claims are not trading authority.
 
-The initial memory-only approach deliberately requires a fresh sign-in after a page reload. It avoids introducing a long-lived browser credential while the backend has no session-cookie exchange endpoint. A later persistent session design must use Firebase Admin session cookies, HttpOnly, Secure, SameSite policy, CSRF tokens/origin checks, session revocation, rotation, and explicit logout invalidation. That design requires a dedicated ADR and integration tests before adoption.
+The initial memory-only approach deliberately requires a fresh sign-in after a page reload. The first backend integration exposes `GET /api/v1/identity/me`, independently verifies the Firebase token and returns minimal identity metadata. The endpoint explicitly returns `authorization: not_evaluated`; no account grant is inferred. A later persistent session design must use Firebase Admin session cookies, HttpOnly, Secure, SameSite policy, CSRF tokens/origin checks, session revocation, rotation, and explicit logout invalidation. That design requires a dedicated ADR and integration tests before adoption.
 
 ## UI/UX rules for the 2027 product target
 
@@ -76,14 +76,14 @@ Every data panel must support loading, empty, stale, disconnected, unauthorized,
 - Firebase Google and Email/Password sign-in.
 - Account creation and sign-out.
 - Memory-only auth persistence.
-- Typed API request boundary using Firebase ID tokens.
+- Typed same-origin API request boundary using Firebase ID tokens.\n- Backend ASGI composition root and `GET /api/v1/identity/me` token-verification endpoint.
 - Responsive identity and operations workspace shell.
 - Explicit API/broker/risk unavailable states; no fake balances, positions or performance.
 - Web CI type-check and production build.
 
 ## Explicitly not implemented
 
-- Backend ASGI application/router mounting.
+- Protected account route composition and route-policy injection; the identity endpoint is available, but account data routes are not yet implemented.
 - /api/v1 account discovery and read models.
 - Firebase session-cookie endpoints.
 - Capital.com credential onboarding or broker connection.
@@ -100,6 +100,6 @@ The workspace is a UI foundation, not an operational trading console. Execution 
 - Verify Google and Email/Password sign-in against the provisioned Firebase development project.
 - Test popup cancellation, disabled users, unauthorized domains, provider-disabled errors and account recovery.
 - Implement and test server-side session or short-lived bearer lifecycle.
-- Mount API middleware and prove account/environment policy resolution is server-owned.
+- Deploy the ASGI identity service with Firebase Admin Application Default Credentials and `AIRBASE_FIREBASE_PROJECT_ID`.\n- Configure the deployed Next.js server's `AIRBASE_API_ORIGIN` and prove the same-origin proxy.\n- Compose protected account routes with the DB-backed grant authorizer and server-owned route-policy resolver.
 - Add visual regression, accessibility and browser end-to-end tests.
 - Keep all broker execution disabled until independent risk and broker acceptance gates pass.

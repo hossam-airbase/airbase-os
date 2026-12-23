@@ -62,6 +62,10 @@ class FirebaseProjectConfig:
         return f"https://securetoken.google.com/{self.project_id}"
 
 
+class FirebaseVerificationUnavailable(RuntimeError):
+    """Firebase infrastructure could not complete token verification."""
+
+
 class FirebaseAdminTokenVerifier:
     """Thin, lazy adapter around firebase-admin; no SDK import in core tests."""
 
@@ -76,6 +80,13 @@ class FirebaseAdminTokenVerifier:
                 token, app=self.app, check_revoked=True, clock_skew_seconds=30
             )
         except Exception as exc:
+            # Distinguish infrastructure failure from a token the caller must re-authenticate.
+            unavailable_types = {
+                "CertificateFetchError", "UnavailableError",
+                "DeadlineExceededError", "InternalError", "ResourceExhaustedError",
+            }
+            if isinstance(exc, (ConnectionError, TimeoutError, OSError)) or type(exc).__name__ in unavailable_types:
+                raise FirebaseVerificationUnavailable("FIREBASE_VERIFICATION_UNAVAILABLE") from exc
             raise SafetyAuthorizationError("FIREBASE_TOKEN_INVALID_OR_REVOKED") from exc
 
         issuer = claims.get("iss")
@@ -148,10 +159,10 @@ class FirebaseSafetyAuthorizer(SafetyAuthorizer):
             raise SafetyAuthorizationError("SAFETY_AUTHORIZATION_SCOPE_REQUIRED")
         try:
             claims = self.token_verifier.verify(credential)
-        except SafetyAuthorizationError:
+        except (SafetyAuthorizationError, FirebaseVerificationUnavailable):
             raise
         except Exception as exc:
-            raise SafetyAuthorizationError("FIREBASE_TOKEN_VERIFICATION_UNAVAILABLE") from exc
+            raise FirebaseVerificationUnavailable("FIREBASE_TOKEN_VERIFICATION_UNAVAILABLE") from exc
 
         subject = claims.get("sub")
         issuer = claims.get("iss")
