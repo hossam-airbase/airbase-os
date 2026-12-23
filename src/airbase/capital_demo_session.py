@@ -191,10 +191,6 @@ class CapitalDemoSessionProvider:
             self._account = account
             now = self.clock()
             self._session = CapitalDemoSession(
-                session.cst, session.security_token, session.active_account_id,
-                session.created_at, now,
-            )
-            self._session = CapitalDemoSession(
                 session.cst, session.security_token, active_id,
                 session.created_at, now,
             )
