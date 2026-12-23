@@ -7,6 +7,7 @@ from __future__ import annotations
 import os
 import sys
 
+from airbase.capital_demo import CapitalAPIError
 from airbase.capital_demo_session import (
     CapitalDemoCredentials,
     CapitalDemoSessionProvider,
@@ -41,10 +42,15 @@ def main() -> int:
             transport=UrllibCapitalDemoSessionTransport(),
         )
         account = provider.discover_account()
+    except CapitalAPIError as exc:
+        # CapitalAPIError messages are stable codes, never broker response
+        # bodies or credentials.
+        print(f"REJECTED: DEMO authentication/account discovery failed ({exc})")
+        return 1
     except Exception as exc:
-        # Exception messages are stable sanitized error codes; never print
-        # response bodies, credentials, or session headers.
-        print(f"REJECTED: DEMO authentication/account discovery failed ({type(exc).__name__}: {exc})")
+        # Unexpected exceptions may contain implementation details; do not
+        # print their message or representation.
+        print(f"REJECTED: unexpected failure ({type(exc).__name__})")
         return 1
 
     print("ACCEPTED: Capital.com DEMO authentication and account discovery")
