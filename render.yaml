@@ -1,0 +1,51 @@
+# Controlled DEMO deployment blueprint. No LIVE broker host or order route.
+# Both services use the free plan for supervised acceptance only. Free services
+# may sleep after inactivity; the API's broker session is intentionally volatile.
+services:
+  - type: web
+    name: airbase-api-demo
+    runtime: python
+    plan: free
+    buildCommand: pip install --no-cache-dir -e ".[firebase,api]"
+    startCommand: airbase-api
+    healthCheckPath: /health/live
+    autoDeploy: false
+    envVars:
+      - key: AIRBASE_FIREBASE_PROJECT_ID
+        value: airbase-os-development
+      - key: GOOGLE_APPLICATION_CREDENTIALS
+        value: /etc/secrets/airbase-firebase-admin.json
+      - key: AIRBASE_API_WORKERS
+        value: "1"
+      - key: CAP_ENV
+        value: demo
+      - key: CAP_ALLOW_TRADING
+        value: "false"
+      - key: RENDER
+        value: "true"
+
+  - type: web
+    name: airbase-web-demo
+    runtime: node
+    plan: free
+    rootDir: apps/web
+    buildCommand: npm ci && npm run build
+    startCommand: npm run start
+    autoDeploy: false
+    envVars:
+      - key: NODE_VERSION
+        value: 24.12.0
+      - key: AIRBASE_API_ORIGIN
+        value: https://airbase-api-demo.onrender.com
+      - key: NEXT_PUBLIC_FIREBASE_API_KEY
+        value: AIzaSyBuyPZY6PiEsdUmzxUZOSxpONA0g3za4kE
+      - key: NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN
+        value: airbase-os-development.firebaseapp.com
+      - key: NEXT_PUBLIC_FIREBASE_PROJECT_ID
+        value: airbase-os-development
+      - key: NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET
+        value: airbase-os-development.firebasestorage.app
+      - key: NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID
+        value: "1002871231726"
+      - key: NEXT_PUBLIC_FIREBASE_APP_ID
+        value: 1:1002871231726:web:caec57664001cbfafa4fff

@@ -2,12 +2,12 @@
 
 ## Prerequisites
 
-- PR #9 TDP-007 merged only after its parent PR chain is integrated in order.
-- PR #10 TDP-007A reviewed and green on its exact head.
-- API deployed behind HTTPS and the Next.js AIRBASE_API_ORIGIN rewrite.
-- Firebase Admin configured with the exact Firebase project ID.
-- API process configured with exactly one worker.
-- Capital.com DEMO API credentials available to the operator.
+- TDP-001 through TDP-007A integrated into `main`.
+- Exact-main Python CI green.
+- Render Blueprint reviewed and both DEMO services created.
+- API is HTTPS, Firebase Admin runtime identity is configured, and API is limited to one worker/instance.
+- Firebase Authentication authorized domain includes the deployed web hostname.
+- Capital.com DEMO API credentials are available to the operator.
 
 ## Operator flow
 
@@ -19,7 +19,7 @@
 6. Choose the exact account intended for Airbase.
 7. Submit **Activate selected account**.
 8. Confirm the UI reports verified activation only after the broker's active-session read-back returns the selected account ID.
-9. Keep CAP_ALLOW_TRADING=false. Do not attempt order submission as part of account-selection acceptance.
+9. Keep `CAP_ALLOW_TRADING=false`. Do not attempt order submission as part of account-selection acceptance.
 
 ## Credential handling
 
@@ -27,32 +27,31 @@
 - Never paste them into chat, GitHub issues, pull-request comments, source files, browser developer tools, or logs.
 - Credentials and CST/X-SECURITY-TOKEN are retained only in API process memory for the current connection.
 - Use Disconnect when finished.
-- A process restart or 15-minute inactivity expiry requires re-authentication.
+- A process restart, free-tier sleep or 15-minute inactivity expiry requires re-authentication.
 - Do not run multiple API workers or replicas. The launcher rejects worker counts other than one.
 
 ## Failure handling
 
 | Symptom | Safe action |
 |---|---|
-| CAPITAL_CREDENTIALS_REQUIRED | Re-enter the API key, identifier and API password. |
-| CAPITAL_DEMO_AUTHENTICATION_REJECTED | Verify that the credentials belong to the DEMO environment and are current. |
-| CAPITAL_DEMO_CONNECTION_REQUIRED or _EXPIRED | Re-authenticate through the UI. |
-| CAPITAL_DEMO_ACCOUNT_NOT_ENABLED | Select an ENABLED account returned by discovery. |
-| CAPITAL_DEMO_ACCOUNT_SWITCH_VERIFY_FAILED or _MISMATCH | Do not repeat the switch immediately. Re-authenticate, refresh broker state, compare active account IDs, then decide explicitly. |
-| CAPITAL_DEMO_TRANSPORT_FAILED | Treat a failed PUT as ambiguous. Do not retry it blindly; re-authenticate and read back active session state. |
-| IDENTITY_PROVIDER_UNAVAILABLE | Retry only after Firebase connectivity is restored. |
+| `CAPITAL_CREDENTIALS_REQUIRED` | Re-enter the API key, identifier and API password. |
+| `CAPITAL_DEMO_AUTHENTICATION_REJECTED` | Verify that the credentials belong to the DEMO environment and are current. |
+| `CAPITAL_DEMO_CONNECTION_REQUIRED` or `_EXPIRED` | Re-authenticate through the UI. |
+| `CAPITAL_DEMO_ACCOUNT_NOT_ENABLED` | Select an ENABLED account returned by discovery. |
+| `CAPITAL_DEMO_ACCOUNT_SWITCH_VERIFY_FAILED` or `_MISMATCH` | Do not repeat the switch immediately. Re-authenticate, refresh broker state, compare active account IDs, then decide explicitly. |
+| `CAPITAL_DEMO_TRANSPORT_FAILED` | Treat a failed PUT as ambiguous. Do not retry it blindly; re-authenticate and read back active session state. |
+| `IDENTITY_PROVIDER_UNAVAILABLE` | Retry only after Firebase connectivity is restored. |
 
 ## Acceptance evidence
 
 Record the following in the protected acceptance log without including credentials or tokens:
 
-- Commit SHA and CI run URLs.
-- Firebase subject pseudonym or internal operator reference (never bearer token).
+- Commit SHA and CI/deployment run URLs.
 - Environment = DEMO.
 - Discovered account count and masked account IDs.
 - User-selected account ID (mask in broadly visible logs).
 - Broker read-back result and timestamp.
-- Confirmation that CAP_ALLOW_TRADING=false and no orders were submitted.
+- Confirmation that `CAP_ALLOW_TRADING=false` and no orders were submitted.
 
 ## Production blocker
 

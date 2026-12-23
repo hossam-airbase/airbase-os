@@ -28,6 +28,23 @@ export function CapitalDemoAccountPanel({ user }: { user: User }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
 
+  function reportError(error: unknown, fallback: string) {
+    const code = error instanceof AirbaseApiError ? error.code : undefined;
+    if (
+      code === "CAPITAL_DEMO_CONNECTION_REQUIRED" ||
+      code === "CAPITAL_DEMO_CONNECTION_EXPIRED" ||
+      code === "CAPITAL_DEMO_SESSION_EXPIRED"
+    ) {
+      setConnected(false);
+      setAccounts([]);
+      setSelected("");
+      setActive(null);
+      setMessage("The server-side DEMO session was lost or expired. Re-authenticate to continue.");
+      return;
+    }
+    setMessage(error instanceof AirbaseApiError ? code ?? error.message : fallback);
+  }
+
   async function connect(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy(true); setMessage("");
@@ -61,7 +78,7 @@ export function CapitalDemoAccountPanel({ user }: { user: User }) {
       setConnected(true);
       setMessage("Account list refreshed from Capital.com.");
     } catch (error) {
-      setMessage(error instanceof AirbaseApiError ? error.code ?? error.message : "Discovery failed.");
+      reportError(error, "Discovery failed.");
     } finally { setBusy(false); }
   }
 
@@ -80,7 +97,7 @@ export function CapitalDemoAccountPanel({ user }: { user: User }) {
       setActive(selected);
       setMessage("Selected account is active and independently verified by the broker. Trading remains disabled.");
     } catch (error) {
-      setMessage(error instanceof AirbaseApiError ? error.code ?? error.message : "Account activation could not be verified.");
+      reportError(error, "Account activation could not be verified.");
     } finally { setBusy(false); }
   }
 
