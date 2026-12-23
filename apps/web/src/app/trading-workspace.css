@@ -100,13 +100,14 @@
 .atp-workspace[data-density="focused"] .atp-workspace-grid { gap:14px; }
 .atp-workspace[data-density="focused"] .atp-panel,.atp-workspace[data-density="focused"] .atp-ticket,.atp-workspace[data-density="focused"] .atp-confirmation { padding:18px; }
 .atp-workspace[data-density="focused"] .atp-chart-canvas { min-height:320px; }
-@media (max-width:1450px) {
+@media (max-width:1150px) {
   .atp-workspace__header { align-items:flex-start; flex-direction:column; }
-  .atp-workspace-grid { grid-template-columns:minmax(165px,.7fr) minmax(0,1.8fr); grid-template-areas:"watchlist market" "ticket ticket" "blotter blotter"; }
-  .atp-ticket__form { grid-template-columns:repeat(3,minmax(0,1fr)); }
+  /* Foldable / regular-width split pane: keep market context and ticket visible together. */
+  .atp-workspace-grid { grid-template-columns:minmax(310px,1.25fr) minmax(260px,.95fr); grid-template-areas:"market ticket" "watchlist ticket" "blotter blotter"; }
+  .atp-ticket__form { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .atp-ticket__actions { grid-template-columns:1fr 1fr; align-items:end; }
 }
-@media (max-width:900px) {
+@media (max-width:960px) {
   .atp-workspace-grid { grid-template-columns:minmax(0,1fr); grid-template-areas:"market" "ticket" "watchlist" "blotter"; }
   .atp-market-column { grid-template-columns:1fr; } .atp-ticket__form { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .atp-workspace__safety { align-items:flex-start; } .atp-workspace__safety > .atp-badge { margin-left:auto; }

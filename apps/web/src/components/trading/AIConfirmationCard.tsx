@@ -31,6 +31,10 @@ export function AIConfirmationCard({ draft, onCancel }: Props) {
         <div><dt>Time in force</dt><dd>{draft.timeInForce}</dd></div>
         <div><dt>Stop-loss</dt><dd>{draft.stopLoss || "Not set"}</dd></div>
         <div><dt>Take-profit</dt><dd>{draft.takeProfit || "Not set"}</dd></div>
+        <div><dt>Broker account</dt><dd>Not selected / not attached</dd></div>
+        <div><dt>Environment</dt><dd>DEMO</dd></div>
+        <div><dt>Quote timestamp</dt><dd>Unavailable</dd></div>
+        <div><dt>Estimated fees</dt><dd>Unavailable</dd></div>
       </dl>
       <div className="atp-risk-readout" role="group" aria-label="Risk and execution validation">
         <div><span>Quote freshness</span><strong>Unavailable</strong><small>No authorized market-data stream</small></div>
