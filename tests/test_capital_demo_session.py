@@ -32,10 +32,14 @@ class FakeTransport:
         return response
 
 
-def auth_response(account="DEMO-1", headers=None, status=200):
-    return CapitalDemoHTTPResponse(status, headers or {
-        "CST": "cst-secret", "X-SECURITY-TOKEN": "security-secret",
-    }, {"accountId": account})
+def auth_response(account="DEMO-1", headers=None, status=200, token_suffix=""):
+    # An explicitly empty mapping models missing broker headers; only None
+    # selects the normal successful response.
+    response_headers = ({
+        "CST": f"cst-secret{token_suffix}",
+        "X-SECURITY-TOKEN": f"security-secret{token_suffix}",
+    } if headers is None else headers)
+    return CapitalDemoHTTPResponse(status, response_headers, {"accountId": account})
 
 
 def accounts_response(account_type="CFD", status="ENABLED"):
@@ -95,13 +99,62 @@ class CapitalDemoSessionProviderTests(unittest.TestCase):
 
     def test_idle_session_is_recreated_before_ten_minute_boundary(self):
         clock = FakeClock()
-        transport = FakeTransport([auth_response(), auth_response()])
+        transport = FakeTransport([
+            auth_response(token_suffix="-1"), auth_response(token_suffix="-2")
+        ])
         provider = self.provider(transport, clock)
         first = provider.authenticate()
         clock.advance(timedelta(minutes=9))
         second = provider.authenticate()
         self.assertNotEqual(first.cst, second.cst)
+        self.assertNotEqual(first.security_token, second.security_token)
         self.assertEqual(len(transport.calls), 2)
+
+
+    def test_concurrent_authentication_creates_only_one_session(self):
+        import threading
+
+        class CountingTransport:
+            def __init__(self):
+                self.calls = 0
+                self.lock = threading.Lock()
+                self.entered = threading.Event()
+                self.release = threading.Event()
+
+            def request(self, method, path, headers, payload=None):
+                with self.lock:
+                    self.calls += 1
+                    self.entered.set()
+                if not self.release.wait(timeout=2):
+                    raise TimeoutError("test transport release timed out")
+                return auth_response()
+
+        transport = CountingTransport()
+        provider = self.provider(transport)
+        barrier = threading.Barrier(8)
+        results = []
+        errors = []
+
+        def authenticate():
+            try:
+                barrier.wait(timeout=2)
+                results.append(provider.authenticate())
+            except Exception as exc:
+                errors.append(exc)
+
+        threads = [threading.Thread(target=authenticate) for _ in range(8)]
+        for thread in threads:
+            thread.start()
+        self.assertTrue(transport.entered.wait(timeout=2))
+        transport.release.set()
+        for thread in threads:
+            thread.join(timeout=2)
+
+        self.assertFalse(errors)
+        self.assertTrue(all(not thread.is_alive() for thread in threads))
+        self.assertEqual(transport.calls, 1)
+        self.assertEqual(len(results), 8)
+        self.assertEqual(len({session.cst for session in results}), 1)
 
     def test_recent_session_is_reused(self):
         transport = FakeTransport([auth_response()])
