@@ -74,13 +74,16 @@ Render documents secret files as runtime files at `/etc/secrets/<filename>`. The
 
 ### Deployment order
 
-1. Complete the service settings and non-secret project ID variable.
-2. Configure the dedicated service account and Render Secret File as above.
-3. Confirm `GOOGLE_APPLICATION_CREDENTIALS` points to the exact mounted path.
-4. Only then click **Deploy Web Service**.
-5. Inspect startup logs for successful Firebase Admin initialization. Never print credential contents or token values.
-6. Validate `GET /health/live`, then validate `GET /api/v1/identity/me` with a real ID token obtained from the already-configured Airbase Web App.
-7. Test missing, malformed, expired, revoked, disabled-user and wrong-project tokens. A healthy liveness endpoint alone does not prove Firebase authentication works.
+Render exposes the service's **Environment → Secret Files** editor after the service has been created. The Firebase Admin Python SDK's Application Default Credential is lazily resolved: the API can start and serve its liveness endpoint before the credential file is attached, because the configured Firebase project ID is supplied explicitly. Until the secret file is attached, Firebase token verification cannot complete and must be treated as unavailable; do not accept that state as authentication-ready.
+
+1. Complete the service settings and add the non-secret `AIRBASE_FIREBASE_PROJECT_ID=airbase-os-development` variable.
+2. Click **Deploy Web Service** to create the Render service. This initial deployment is only a staging bootstrap; do not connect the frontend or treat identity verification as operational yet.
+3. After the service appears in the Render Dashboard, open **Environment → Secret Files** and add `airbase-firebase-admin.json` using the procedure above.
+4. Add `GOOGLE_APPLICATION_CREDENTIALS=/etc/secrets/airbase-firebase-admin.json` under Environment Variables.
+5. Save the changes and trigger the redeploy if Render does not do so automatically.
+6. Inspect startup logs for successful service startup. Never print credential contents or token values.
+7. Validate `GET /health/live`, then validate `GET /api/v1/identity/me` with a real ID token obtained from the already-configured Airbase Web App.
+8. Test missing, malformed, expired, revoked, disabled-user and wrong-project tokens. A healthy liveness endpoint alone does not prove Firebase authentication works.
 
 ## Other hosted environments
 
