@@ -3,15 +3,12 @@
 import { useEffect, useState } from "react";
 import type { User } from "firebase/auth";
 import { AirbaseApiError, verifyBackendIdentity } from "@/lib/api/client";
+import { CapitalDemoAccountPanel } from "@/components/capital-demo-account-panel";
 
 const navItems = [
-  ["Overview", "◫", true],
-  ["Accounts", "▤", false],
-  ["Positions", "⌁", false],
-  ["Strategies", "⌘", false],
-  ["Research studio", "⌬", false],
-  ["Risk controls", "⛨", false],
-  ["Activity", "◷", false],
+  ["Overview", "◫", true], ["Accounts", "▤", false], ["Positions", "⌁", false],
+  ["Strategies", "⌘", false], ["Research studio", "⌬", false],
+  ["Risk controls", "⛨", false], ["Activity", "◷", false],
 ] as const;
 
 type BackendIdentityState = "checking" | "verified" | "unavailable" | "rejected";
@@ -26,22 +23,14 @@ export function WorkspaceShell({ user, onSignOut }: { user: User; onSignOut: () 
       .then(() => { if (active) setBackendIdentity("verified"); })
       .catch((error: unknown) => {
         if (!active) return;
-        if (error instanceof AirbaseApiError && error.status === 401) {
-          setBackendIdentity("rejected");
-        } else {
-          setBackendIdentity("unavailable");
-        }
+        setBackendIdentity(error instanceof AirbaseApiError && error.status === 401 ? "rejected" : "unavailable");
       });
     return () => { active = false; };
   }, [user]);
 
-  const backendLabel = backendIdentity === "verified"
-    ? "API IDENTITY VERIFIED"
-    : backendIdentity === "rejected"
-      ? "API TOKEN REJECTED"
-      : backendIdentity === "checking"
-        ? "CHECKING API IDENTITY"
-        : "API NOT CONNECTED";
+  const backendLabel = backendIdentity === "verified" ? "API IDENTITY VERIFIED"
+    : backendIdentity === "rejected" ? "API TOKEN REJECTED"
+    : backendIdentity === "checking" ? "CHECKING API IDENTITY" : "API NOT CONNECTED";
 
   return (
     <main className="workspace">
@@ -62,21 +51,21 @@ export function WorkspaceShell({ user, onSignOut }: { user: User; onSignOut: () 
           <div className="topbar-right"><span className="api-state"><i />{backendLabel}</span><div className="user-chip"><span className="avatar">{identity.slice(0, 1).toUpperCase()}</span><span>{identity}</span></div></div>
         </header>
         <div className="dashboard-content">
-          <div className="page-heading"><div><span className="eyebrow">OPERATIONS / OVERVIEW</span><h1>Good to have you here.</h1><p>Firebase sign-in is complete. Backend identity verification and trading authorization are separate checks.</p></div><div className="status-pill"><span className="status-dot amber" />{backendIdentity === "verified" ? "IDENTITY VERIFIED / NO TRADING" : "SERVICES NOT READY"}</div></div>
+          <div className="page-heading"><div><span className="eyebrow">OPERATIONS / OVERVIEW</span><h1>Good to have you here.</h1><p>Firebase identity is verified independently. Broker authentication and account activation are separate, explicit steps.</p></div><div className="status-pill"><span className="status-dot amber" />{backendIdentity === "verified" ? "IDENTITY VERIFIED / NO TRADING" : "SERVICES NOT READY"}</div></div>
 
-          <div className="safety-banner"><span className="banner-icon">⛨</span><div><strong>Execution is unavailable by design</strong><p>No broker connection is available to this workspace, no trading service is exposed by this frontend, and this interface cannot grant LIVE entry authorization.</p></div><span className="banner-state">SAFE / IDLE</span></div>
+          <div className="safety-banner"><span className="banner-icon">⛨</span><div><strong>Execution remains disabled</strong><p>Connecting a broker account and switching its active account do not grant trading permission. No order submission or LIVE execution path is exposed.</p></div><span className="banner-state">SAFE / IDLE</span></div>
 
           <div className="section-caption">SYSTEM READINESS <span>ONLY BACKEND-VERIFIED STATES ARE MARKED VERIFIED</span></div>
           <div className="readiness-grid">
             <article className="readiness-card"><div className="card-top"><span>FIREBASE IDENTITY</span><span className="card-icon">◈</span></div><div className="card-value good">AUTHENTICATED</div><p>Firebase accepted the identity for this in-memory browser session.</p><div className="card-foot"><span className="mini-dot good-dot" />CLIENT AUTHENTICATION</div></article>
-            <article className="readiness-card"><div className="card-top"><span>BACKEND IDENTITY</span><span className="card-icon">⌘</span></div><div className={`card-value ${backendIdentity === "verified" ? "good" : ""}`}>{backendIdentity === "verified" ? "VERIFIED" : backendIdentity === "rejected" ? "TOKEN REJECTED" : backendIdentity === "checking" ? "CHECKING" : "UNAVAILABLE"}</div><p>Backend verifies the Firebase token independently. This does not grant an account permission.</p><div className="card-foot"><span className={`mini-dot ${backendIdentity === "verified" ? "good-dot" : "muted-dot"}`} />{backendIdentity === "verified" ? "TOKEN VERIFIED SERVER-SIDE" : "SERVER CHECK PENDING"}</div></article>
-            <article className="readiness-card"><div className="card-top"><span>BROKER CONNECTION</span><span className="card-icon">⌁</span></div><div className="card-value">NOT CONNECTED</div><p>Capital.com account discovery is not yet wired to this UI.</p><div className="card-foot"><span className="mini-dot muted-dot" />AWAITING API</div></article>
-            <article className="readiness-card"><div className="card-top"><span>EXECUTION SCOPE</span><span className="card-icon">▣</span></div><div className="card-value">DISABLED</div><p>This frontend does not submit orders or authorize LIVE trading.</p><div className="card-foot"><span className="mini-dot amber-dot" />NO EXECUTION PATH</div></article>
+            <article className="readiness-card"><div className="card-top"><span>BACKEND IDENTITY</span><span className="card-icon">⌘</span></div><div className={`card-value ${backendIdentity === "verified" ? "good" : ""}`}>{backendIdentity === "verified" ? "VERIFIED" : backendIdentity === "rejected" ? "TOKEN REJECTED" : backendIdentity === "checking" ? "CHECKING" : "UNAVAILABLE"}</div><p>Backend verifies the Firebase token independently; this does not grant account or execution permission.</p><div className="card-foot"><span className={`mini-dot ${backendIdentity === "verified" ? "good-dot" : "muted-dot"}`} />{backendIdentity === "verified" ? "TOKEN VERIFIED SERVER-SIDE" : "SERVER CHECK PENDING"}</div></article>
+            <article className="readiness-card"><div className="card-top"><span>BROKER CONNECTION</span><span className="card-icon">⌁</span></div><div className="card-value">DEMO ONLY</div><p>Credentials are processed server-side; the account list comes from Capital.com.</p><div className="card-foot"><span className="mini-dot amber-dot" />USER-SELECTED ACCOUNT</div></article>
+            <article className="readiness-card"><div className="card-top"><span>EXECUTION SCOPE</span><span className="card-icon">▣</span></div><div className="card-value">DISABLED</div><p>Account activation cannot authorize an order or enable LIVE trading.</p><div className="card-foot"><span className="mini-dot amber-dot" />NO EXECUTION PATH</div></article>
           </div>
 
           <div className="lower-grid">
-            <section className="panel-card"><div className="panel-heading"><div><span className="eyebrow">ACCOUNT CONTROL</span><h2>Broker accounts</h2></div><span className="subtle-tag">NOT CONNECTED</span></div><div className="empty-state"><span className="empty-symbol">⌁</span><strong>Waiting for a secure broker connection</strong><p>DEMO and LIVE accounts will be discovered and identified independently by the backend. Connecting credentials will not authorize trading.</p></div></section>
-            <section className="panel-card"><div className="panel-heading"><div><span className="eyebrow">SYSTEM ACTIVITY</span><h2>Recent events</h2></div><span className="subtle-tag">NO FEED</span></div><div className="empty-state compact"><span className="empty-symbol">◷</span><strong>Activity stream not connected</strong><p>Audit events will appear here after the authenticated API and event feed are mounted.</p></div></section>
+            <CapitalDemoAccountPanel user={user} />
+            <section className="panel-card"><div className="panel-heading"><div><span className="eyebrow">SYSTEM ACTIVITY</span><h2>Recent events</h2></div><span className="subtle-tag">NO FEED</span></div><div className="empty-state compact"><span className="empty-symbol">◷</span><strong>Activity stream not connected</strong><p>Audit events will appear here after the authenticated event feed is mounted.</p></div></section>
           </div>
           <footer className="dashboard-footer"><span>AIRBASE OS · FOUNDATIONAL BUILD</span><span>Risk-first by architecture. Not financial advice or a promise of performance.</span></footer>
         </div>
