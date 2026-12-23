@@ -6,6 +6,7 @@ from uuid import uuid4
 from sqlalchemy import Column, DateTime, ForeignKey, Integer, String, Table, UniqueConstraint, Uuid, insert, select, update
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.types import JSON
+from sqlalchemy.exc import IntegrityError
 from airbase.database import metadata, orders
 
 json_type = JSON().with_variant(JSONB(), "postgresql")
@@ -39,8 +40,10 @@ _ALLOWED = {
     "PARTIALLY_FILLED": frozenset({"PARTIALLY_FILLED", "FILLED", "CANCEL_PENDING", "CANCELLED_PARTIAL", "SUBMISSION_UNKNOWN"}),
     "CANCEL_PENDING": frozenset({"PARTIALLY_FILLED", "FILLED", "CANCELLED", "CANCELLED_PARTIAL", "SUBMISSION_UNKNOWN"}),
     "MANUAL_RECONCILIATION": frozenset({"ACCEPTED", "REJECTED_BROKER", "PARTIALLY_FILLED", "FILLED", "CANCELLED", "CANCELLED_PARTIAL", "EXPIRED"}),
+    "PROTECTIVE_EXIT_PENDING": frozenset({"ACCEPTED", "SUBMISSION_UNKNOWN", "PROTECTIVE_EXIT_UNKNOWN", "PROTECTIVE_EXIT_BLOCKED"}),
+    "PROTECTIVE_EXIT_UNKNOWN": frozenset({"ACCEPTED", "PROTECTIVE_EXIT_BLOCKED", "MANUAL_RECONCILIATION"}),
 }
-_TERMINAL = frozenset({"SUBMISSION_BLOCKED", "REJECTED_BROKER", "CANCELLED", "CANCELLED_PARTIAL", "FILLED", "EXPIRED"})
+_TERMINAL = frozenset({"SUBMISSION_BLOCKED", "REJECTED_BROKER", "CANCELLED", "CANCELLED_PARTIAL", "FILLED", "EXPIRED", "PROTECTIVE_EXIT_BLOCKED"})
 
 class OrderLifecycleError(ValueError): pass
 class IllegalOrderTransition(OrderLifecycleError): pass
@@ -53,21 +56,47 @@ class OrderLifecycleJournal:
         metadata.create_all(engine)
 
     def ensure_initialized(self, order: dict[str, Any], *, source: str = "OMS") -> None:
+        """Idempotently seed version 1, repairing a concurrent initializer if needed."""
         now, order_id = datetime.now(timezone.utc), str(order["order_id"])
-        with self.engine.begin() as conn:
-            current = conn.execute(select(order_lifecycle_heads).where(order_lifecycle_heads.c.order_id == order_id)).mappings().first()
-            if current:
-                if current["status"] != order["status"]:
-                    self._transition_in_transaction(conn, order_id, int(current["aggregate_version"]), str(order["status"]), "ORDER_STATUS_RECOVERED", source="RECOVERY", actor="airbase-recovery", payload={"recovered_from": "orders.status"}, correlation_id=None, causation_id=None)
-                return
-            conn.execute(insert(order_lifecycle_heads).values(order_id=order_id, aggregate_version=1, status=str(order["status"]), updated_at=now))
-            conn.execute(insert(order_lifecycle_events).values(
-                event_id=str(uuid4()), order_id=order_id, aggregate_version=1,
-                event_type="ORDER_PERSISTED", from_status=None, to_status=str(order["status"]),
-                source=source, actor="airbase-oms", correlation_id=None, causation_id=None,
-                payload={"idempotency_key": str(order["idempotency_key"]), "account_id": str(order["account_id"]), "environment": str(order["environment"])},
-                occurred_at=now,
-            ))
+        try:
+            with self.engine.begin() as conn:
+                current = conn.execute(select(order_lifecycle_heads).where(
+                    order_lifecycle_heads.c.order_id == order_id
+                )).mappings().first()
+                if current:
+                    if current["status"] != order["status"]:
+                        self._transition_in_transaction(
+                            conn, order_id, int(current["aggregate_version"]),
+                            str(order["status"]), "ORDER_STATUS_RECOVERED",
+                            source="RECOVERY", actor="airbase-recovery",
+                            payload={"recovered_from": "orders.status"},
+                            correlation_id=None, causation_id=None,
+                        )
+                    return
+                conn.execute(insert(order_lifecycle_heads).values(
+                    order_id=order_id, aggregate_version=1,
+                    status=str(order["status"]), updated_at=now,
+                ))
+                conn.execute(insert(order_lifecycle_events).values(
+                    event_id=str(uuid4()), order_id=order_id, aggregate_version=1,
+                    event_type="ORDER_PERSISTED", from_status=None,
+                    to_status=str(order["status"]), source=source, actor="airbase-oms",
+                    correlation_id=None, causation_id=None,
+                    payload={"idempotency_key": str(order["idempotency_key"]),
+                             "account_id": str(order["account_id"]),
+                             "environment": str(order["environment"])},
+                    occurred_at=now,
+                ))
+        except IntegrityError:
+            # Another request may have won the unique order_id/version insert race.
+            with self.engine.connect() as conn:
+                current = conn.execute(select(order_lifecycle_heads).where(
+                    order_lifecycle_heads.c.order_id == order_id
+                )).mappings().first()
+            if current is None:
+                raise
+            if current["status"] != order["status"]:
+                self.ensure_initialized(order, source="RECOVERY")
 
     def transition(self, order_id: str, expected_version: int, to_status: str, event_type: str, *,
                    source: str, actor: str = "airbase-oms", payload: dict[str, Any] | None = None,
