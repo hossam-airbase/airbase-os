@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import type { User } from "firebase/auth";
-import { AirbaseApiError, verifyBackendIdentity } from "@/lib/api/client";
+import { AirbaseApiError, airbaseRequest, verifyBackendIdentity } from "@/lib/api/client";
 import { CapitalDemoAccountPanel } from "@/components/capital-demo-account-panel";
 
 const navItems = [
@@ -28,7 +28,7 @@ export function WorkspaceShell({ user, onSignOut }: { user: User; onSignOut: () 
     return () => { active = false; };
   }, [user]);
 
-  const backendLabel = backendIdentity === "verified" ? "API IDENTITY VERIFIED"
+  async function handleSignOut() {\n    try { await airbaseRequest(user, "/api/v1/broker/capital/DEMO/disconnect", { method: "POST" }); } catch { /* Server-side TTL remains the fallback if disconnect is unavailable. */ }\n    await onSignOut();\n  }\n\n  const backendLabel = backendIdentity === "verified" ? "API IDENTITY VERIFIED"
     : backendIdentity === "rejected" ? "API TOKEN REJECTED"
     : backendIdentity === "checking" ? "CHECKING API IDENTITY" : "API NOT CONNECTED";
 
@@ -42,7 +42,7 @@ export function WorkspaceShell({ user, onSignOut }: { user: User; onSignOut: () 
             ? <a key={label} className="nav-item active" href="/" aria-current="page"><span className="nav-icon" aria-hidden="true">{icon}</span>{label}</a>
             : <button key={label} className="nav-item" type="button" disabled><span className="nav-icon" aria-hidden="true">{icon}</span>{label}<span className="nav-soon">SOON</span></button>)}
         </nav>
-        <div className="sidebar-bottom"><div className="environment-chip"><span className="status-dot amber" />DEVELOPMENT MODE</div><button className="sidebar-signout" onClick={() => void onSignOut()}>↪ Sign out</button></div>
+        <div className="sidebar-bottom"><div className="environment-chip"><span className="status-dot amber" />DEVELOPMENT MODE</div><button className="sidebar-signout" onClick={() => void handleSignOut()}>↪ Sign out</button></div>
       </aside>
 
       <section className="main-panel">
