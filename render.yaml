@@ -23,7 +23,6 @@ services:
         value: "false"
       - key: RENDER
         value: "true"
-        value: 3.11.11
 
   - type: web
     name: airbase-web-demo
