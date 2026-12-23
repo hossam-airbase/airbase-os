@@ -205,6 +205,14 @@ class PostgreSQLPositionLedgerTests(unittest.TestCase):
         position = self.ledger.get_position(self.account, "DEMO", "EURUSD", Decimal("1.2"))
         self.assertEqual((position.net_quantity, position.version), (Decimal("0.5"), 1))
         self.assertFalse(self.ledger.record_fill(fill))
+        from airbase.safety import reservations
+        from sqlalchemy import select
+        with self.orders.engine.connect() as conn:
+            recovered_hold = conn.execute(select(reservations).where(
+                reservations.c.reservation_id == reservation_id
+            )).mappings().one()
+        self.assertEqual(recovered_hold["order_id"], order_id)
+        self.assertEqual(recovered_hold["status"], "SUBMITTING")
         self.assertTrue(settlement.record_fill(
             self.account, "DEMO", order_id, fill.broker_fill_id, Decimal("0.6")))
 
