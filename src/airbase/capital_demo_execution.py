@@ -117,8 +117,10 @@ class CapitalDemoExecutionAdapter:
             raise PermissionError("CAPITAL_DEMO_ACTIVE_ACCOUNT_UNVERIFIED")
         matches = [item for item in accounts
                    if item.get("accountId") == self.expected_account_id]
-        if len(matches) != 1 or matches[0].get("status") != "ENABLED":
-            raise PermissionError("CAPITAL_DEMO_ACCOUNT_NOT_ENABLED")
+        if (len(matches) != 1
+                or matches[0].get("status") != "ENABLED"
+                or matches[0].get("accountType") != "CFD"):
+            raise PermissionError("CAPITAL_DEMO_ACCOUNT_NOT_ENABLED_CFD")
 
     @staticmethod
     def _safe_path_identifier(value: str, field: str) -> str:
