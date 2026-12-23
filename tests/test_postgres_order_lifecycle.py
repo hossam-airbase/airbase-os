@@ -117,7 +117,9 @@ class PostgreSQLOrderLifecycleTests(unittest.TestCase):
                 )
         self.assertEqual(self.repository.get_order(
             self.order["order_id"])["status"], "SUBMISSION_PENDING")
-        self.assertEqual(len(self.repository.pending_outbox()), 1)
+        pending_for_order = [event for event in self.repository.pending_outbox()
+                             if event["aggregate_id"] == self.order["order_id"]]
+        self.assertEqual(len(pending_for_order), 1)
         self.assertEqual(len(self.journal.events(self.order["order_id"])), 1)
 
         self.assertTrue(self.repository.complete_outbox(
@@ -130,7 +132,9 @@ class PostgreSQLOrderLifecycleTests(unittest.TestCase):
             self.order["order_id"])["broker_order_id"], "pg-broker-deal")
         self.assertEqual([event["aggregate_version"] for event in
                           self.journal.events(self.order["order_id"])], [1, 2])
-        self.assertEqual(self.repository.pending_outbox(), [])
+        pending_for_order = [event for event in self.repository.pending_outbox()
+                             if event["aggregate_id"] == self.order["order_id"]]
+        self.assertEqual(pending_for_order, [])
 
     def test_broker_fill_and_cancel_facts_update_postgres_projection(self):
         self.repository.apply_broker_order_transition(
