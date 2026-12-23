@@ -62,6 +62,7 @@ class CapitalDemoExecutionAdapterTests(unittest.TestCase):
     def test_market_submit_is_single_shot_then_requires_confirmation(self):
         transport = FakeTransport(account_responses() + [
             {"dealReference": "deal-ref-001"},
+        ] + account_responses() + [
             {"status": "OPEN", "dealStatus": "ACCEPTED",
              "dealId": "deal-001", "affectedDeals": [{"dealId": "deal-001"}]},
         ])
