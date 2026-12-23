@@ -15,9 +15,10 @@ Do not paste values into issues, pull requests, chat, source files, CI output or
 ## Safe acceptance sequence
 1. Confirm the API key belongs to a DEMO account.
 2. Run the authentication-only workflow after it is reviewed and protected by environment approval.
-3. Verify the active account ID and exactly one ENABLED CFD account.
+3. Verify the active account ID through authenticated `GET /api/v1/session`, then verify exactly one matching ENABLED CFD account through `GET /api/v1/accounts`. The login response alone is not accepted as proof of the active account.
 4. Record only non-sensitive evidence: timestamp, environment=DEMO, account type, enabled status and currency.
-5. Leave `CAP_ALLOW_TRADING=false`. Authentication success is not execution authorization.
+5. Confirm that session headers are withheld until account verification succeeds, and that the provider re-authenticates and re-verifies the account after its conservative idle expiry threshold.
+6. Leave `CAP_ALLOW_TRADING=false`. Authentication success is not execution authorization.
 
 ## Stop conditions
 Stop if the account ID differs, the account is not CFD/ENABLED, response headers are missing, session errors occur, or any secret appears in logs. Do not retry order mutations after ambiguous outcomes.
