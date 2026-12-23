@@ -155,12 +155,8 @@ class OutboxWorker:
                     else OrderStatus.SUBMISSION_UNKNOWN.value,
                     ack.broker_order_id,
                 ):
-                    current_order = self.repository.get_order(event["aggregate_id"])
-                    if current_order is not None:
-                        self.lifecycle_journal.record_projection_transition(
-                            current_order, source="DISPATCH",
-                            event_type="BROKER_SUBMISSION_ACKNOWLEDGED",
-                        )
+                    # Order projection, lifecycle event and outbox acknowledgement
+                    # were committed atomically by complete_outbox().
                     acknowledged += 1
                 else:
                     stale += 1
