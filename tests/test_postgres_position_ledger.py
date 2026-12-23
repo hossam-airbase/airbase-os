@@ -213,6 +213,19 @@ class PostgreSQLPositionLedgerTests(unittest.TestCase):
             )).mappings().one()
         self.assertEqual(recovered_hold["order_id"], order_id)
         self.assertEqual(recovered_hold["status"], "SUBMITTING")
+        # Assert the exact account/environment/order predicate used by settlement.
+        with self.orders.engine.connect() as conn:
+            matching_holds = conn.execute(select(reservations).where(
+                reservations.c.account_id == self.account,
+                reservations.c.environment == "DEMO",
+                reservations.c.order_id == order_id,
+            )).mappings().all()
+        self.assertEqual(len(matching_holds), 1, (
+            "Restarted reservation must be addressable by the settlement scope; "
+            f"account={self.account!r}, order={order_id!r}, "
+            f"recovered_order={recovered_hold['order_id']!r}, "
+            f"matching={len(matching_holds)}"
+        ))
         self.assertTrue(settlement.record_fill(
             self.account, "DEMO", order_id, fill.broker_fill_id, Decimal("0.6")))
 
