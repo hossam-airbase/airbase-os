@@ -1,0 +1,56 @@
+
+/* Airbase Trader Pro semantic tokens — source: docs/design/DESIGN.md */
+:root {
+  --atp-font-ui: "IBM Plex Sans", "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --atp-font-data: "IBM Plex Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
+  --atp-space-1: 4px; --atp-space-2: 8px; --atp-space-3: 12px; --atp-space-4: 16px;
+  --atp-space-5: 20px; --atp-space-6: 24px; --atp-space-8: 32px; --atp-space-10: 40px; --atp-space-12: 48px;
+  --atp-radius-xs: 2px; --atp-radius-sm: 4px; --atp-radius-md: 6px; --atp-radius-lg: 8px; --atp-radius-xl: 8px;
+  --atp-elevation-1: 0 1px 2px rgb(0 0 0 / 12%);
+  --atp-elevation-2: 0 8px 24px rgb(0 0 0 / 18%);
+  --atp-elevation-3: 0 18px 48px rgb(0 0 0 / 26%);
+  --atp-panel-padding: 20px; --atp-row-height: 48px; --atp-table-header-height: 40px; --atp-control-height: 40px;
+  --atp-glass-alpha: .84; --atp-glass-blur: 16px;
+}
+.atp-workspace {
+  --atp-canvas: #101820; --atp-surface: #17232d; --atp-elevated: #202f3b; --atp-sunken: #0c141b;
+  --atp-border: #667985; --atp-divider: #3b4a55;
+  --atp-text: #f1f4f5; --atp-text-secondary: #b9c5cc; --atp-text-muted: #aab7bf;
+  --atp-brand: #b8d3c9; --atp-action-bg: #b8d3c9; --atp-action-fg: #10231d;
+  --atp-bid: #48b9a0; --atp-ask: #e18c82; --atp-profit: #48b9a0; --atp-loss: #e18c82;
+  --atp-warning: #e8ba65; --atp-danger: #f08d83; --atp-neutral: #b9c5cc; --atp-focus: #d7e8e1;
+  --atp-glass-rgb: 23, 35, 45;
+  color: var(--atp-text); background: var(--atp-canvas); color-scheme: dark; font-family: var(--atp-font-ui);
+}
+.atp-workspace[data-theme="light"] {
+  --atp-canvas: #f3f0e9; --atp-surface: #fbfaf6; --atp-elevated: #ffffff; --atp-sunken: #e8e4da;
+  --atp-border: #77766f; --atp-divider: #d7d2c8; --atp-text: #1e2930; --atp-text-secondary: #46545b; --atp-text-muted: #566269;
+  --atp-brand: #1f6658; --atp-action-bg: #1f6658; --atp-action-fg: #ffffff;
+  --atp-bid: #08765e; --atp-ask: #b4473e; --atp-profit: #08765e; --atp-loss: #b4473e;
+  --atp-warning: #805600; --atp-danger: #a82f28; --atp-neutral: #46545b; --atp-focus: #174f9b;
+  --atp-glass-rgb: 251, 250, 246; color-scheme: light;
+}
+.atp-workspace[data-theme="hc-dark"] {
+  --atp-canvas: #000000; --atp-surface: #080808; --atp-elevated: #101010; --atp-sunken: #000000;
+  --atp-border: #ffffff; --atp-divider: #737373; --atp-text: #ffffff; --atp-text-secondary: #f2f2f2; --atp-text-muted: #e0e0e0;
+  --atp-brand: #ffff00; --atp-action-bg: #ffff00; --atp-action-fg: #000000;
+  --atp-bid: #00ffb2; --atp-ask: #ff7a7a; --atp-profit: #00ffb2; --atp-loss: #ff7a7a;
+  --atp-warning: #ffff00; --atp-danger: #ff7777; --atp-neutral: #f2f2f2; --atp-focus: #ffff00;
+  --atp-glass-rgb: 0, 0, 0; --atp-glass-alpha: 1; --atp-glass-blur: 0px; color-scheme: dark;
+}
+.atp-workspace[data-theme="hc-light"] {
+  --atp-canvas: #ffffff; --atp-surface: #ffffff; --atp-elevated: #ffffff; --atp-sunken: #f2f2f2;
+  --atp-border: #000000; --atp-divider: #595959; --atp-text: #000000; --atp-text-secondary: #111111; --atp-text-muted: #222222;
+  --atp-brand: #003cff; --atp-action-bg: #000000; --atp-action-fg: #ffffff;
+  --atp-bid: #005a36; --atp-ask: #a50000; --atp-profit: #005a36; --atp-loss: #a50000;
+  --atp-warning: #6b4700; --atp-danger: #970000; --atp-neutral: #111111; --atp-focus: #003cff;
+  --atp-glass-rgb: 255, 255, 255; --atp-glass-alpha: 1; --atp-glass-blur: 0px; color-scheme: light;
+}
+.atp-workspace[data-transparency="ultraclear"] { --atp-glass-alpha: .72; --atp-glass-blur: 20px; }
+.atp-workspace[data-transparency="default"] { --atp-glass-alpha: .84; --atp-glass-blur: 16px; }
+.atp-workspace[data-transparency="fully-tinted"] { --atp-glass-alpha: .94; --atp-glass-blur: 8px; }
+.atp-workspace[data-transparency="high-contrast"] { --atp-glass-alpha: 1; --atp-glass-blur: 0px; }
+.atp-workspace[data-theme^="hc-"] { --atp-glass-alpha: 1; --atp-glass-blur: 0px; }
+@media (prefers-reduced-transparency: reduce) {
+  .atp-workspace:not([data-transparency="ultraclear"]) { --atp-glass-alpha: 1; --atp-glass-blur: 0px; }
+}
