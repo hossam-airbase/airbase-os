@@ -42,3 +42,37 @@ The corrected latest-head CI run must pass before this slice is accepted. The pr
 - PostgreSQL tests need continued coverage for rollback injection at each statement boundary and multiple competing initializers.
 - No Capital.com write adapter is added. Unverified broker capabilities remain `VERIFY_AGAINST_BROKER_SPEC`.
 - LIVE execution remains disabled.
+
+## Atomic broker lifecycle integration — follow-up implementation
+
+The repository now routes the following broker/order mutations through the lifecycle aggregate inside the same SQL transaction as the order/outbox projection update:
+
+- outbox acknowledgement (accepted or unknown outcome);
+- entry dispatch blocked by the safety fence;
+- protective-exit dispatch blocked by the protective safety fence;
+- outbox retry exhaustion to an unresolved/unknown state;
+- broker reconciliation to accepted;
+- broker-authoritative rejection, cancellation, expiry, partial-fill and fill transitions through `OrderRepository.apply_broker_order_transition`.
+
+The transaction boundary is important: if the lifecycle head is missing, the expected version is stale, or the transition is illegal, the order/outbox mutation rolls back too. A failure-injection integration test verifies that an acknowledgement cannot be marked published while its lifecycle transition fails. The broker order reference is persisted in that same transaction.
+
+Protective exits retain their distinct `PROTECTIVE_EXIT_UNKNOWN` state when an outcome is ambiguous; they are not collapsed into entry `SUBMISSION_UNKNOWN`. A whole-deal protective exit remains a separate broker operation and must not be confused with an order fill.
+
+### Broker fact ingestion contract
+
+`apply_broker_order_transition` is the persistence boundary for authoritative broker facts. Callers must:
+1. verify account and environment scope;
+2. validate broker order/deal identity against the original client order;
+3. deduplicate broker event/fill identifiers before applying a fact;
+4. map broker-native status to a supported Airbase lifecycle status;
+5. persist source event identity and a redacted evidence payload;
+6. leave unknown or out-of-order facts unresolved for reconciliation rather than forcing a transition.
+
+This method does not itself deduplicate broker fills or settle risk reservations. Fill-ledger insertion and reservation settlement must remain in their existing transactional services and require an explicit cross-aggregate orchestration design before production use.
+
+### Remaining limitations
+
+- `OrderRepository.update_status` remains a legacy projection-only helper used by recovery tests; production mutation paths must use lifecycle-aware methods.
+- The generic broker-fact method is a persistence boundary, not a broker event consumer; no live webhook/polling consumer is wired yet.
+- Reservation settlement is not triggered by order status alone. It remains fill-backed.
+- CI success does not replace controlled Capital.com DEMO evidence.
