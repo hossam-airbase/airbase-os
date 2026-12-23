@@ -1,0 +1,36 @@
+name: Capital.com DEMO Authentication Acceptance
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: capital-demo-auth-acceptance
+  cancel-in-progress: false
+
+jobs:
+  authenticate-and-discover:
+    name: Authenticate and verify DEMO account (no orders)
+    runs-on: ubuntu-latest
+    environment: capital-demo-acceptance
+    timeout-minutes: 5
+    env:
+      CAP_ENV: demo
+      CAP_ALLOW_TRADING: "false"
+      CAP_API_KEY: ${{ secrets.CAP_API_KEY }}
+      CAP_API_PASSWORD: ${{ secrets.CAP_API_PASSWORD }}
+      CAP_IDENTIFIER: ${{ secrets.CAP_IDENTIFIER }}
+      CAP_ACCOUNT_ID: ${{ vars.CAP_ACCOUNT_ID }}
+    steps:
+      - name: Check out reviewed source
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Airbase
+        run: python -m pip install --disable-pip-version-check -e .
+      - name: Authenticate and discover configured DEMO CFD account
+        run: python scripts/accept_capital_demo_auth.py
