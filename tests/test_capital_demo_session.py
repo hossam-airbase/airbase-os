@@ -57,7 +57,7 @@ class CapitalDemoSessionProviderTests(unittest.TestCase):
     def provider(self, transport, clock=None):
         return CapitalDemoSessionProvider(
             CapitalDemoCredentials("api-key", "operator@example.test", "api-password"),
-            "DEMO-1", transport, clock=clock,
+            transport, clock=clock,
         )
 
     def test_authenticates_with_api_key_and_custom_api_password(self):
@@ -76,10 +76,10 @@ class CapitalDemoSessionProviderTests(unittest.TestCase):
     def test_discovers_exact_enabled_cfd_account(self):
         transport = FakeTransport([auth_response(), active_session_response(), accounts_response()])
         provider = self.provider(transport)
-        account = provider.discover_account()
-        self.assertEqual(account.account_id, "DEMO-1")
-        self.assertEqual(account.account_type, "CFD")
-        self.assertEqual(provider.verified_account, account)
+        accounts = provider.discover_accounts()
+        self.assertEqual(accounts[0].account_id, "DEMO-1")
+        self.assertEqual(accounts[0].account_type, "CFD")
+        self.assertIsNone(provider.verified_account)
         self.assertEqual(transport.calls[1][1], "/api/v1/session")
         self.assertEqual(transport.calls[2][1], "/api/v1/accounts")
         self.assertEqual(transport.calls[2][2], {
@@ -98,7 +98,7 @@ class CapitalDemoSessionProviderTests(unittest.TestCase):
         transport = FakeTransport([auth_response(), active_session_response(), response])
         provider = CapitalDemoSessionProvider(
             CapitalDemoCredentials("api-key", "operator@example.test", "api-password"),
-            None, transport,
+            transport,
         )
         accounts = provider.discover_accounts()
         self.assertEqual([a.account_id for a in accounts],
@@ -106,23 +106,40 @@ class CapitalDemoSessionProviderTests(unittest.TestCase):
         self.assertEqual(provider.active_account_id, "DEMO-1")
         self.assertIsNone(provider.verified_account)
 
-    def test_account_selection_requires_explicit_configured_id(self):
+    def test_discovery_does_not_activate_an_account(self):
         transport = FakeTransport([auth_response(), active_session_response(), accounts_response()])
-        provider = CapitalDemoSessionProvider(
-            CapitalDemoCredentials("api-key", "operator@example.test", "api-password"),
-            None, transport,
-        )
+        provider = self.provider(transport)
         provider.discover_accounts()
-        with self.assertRaisesRegex(CapitalAPIError, "ACCOUNT_SELECTION_REQUIRED"):
-            provider.discover_account()
-
-    def test_rejects_active_account_mismatch_during_discovery(self):
-        transport = FakeTransport([
-            auth_response(), active_session_response(account="OTHER")
+        with self.assertRaisesRegex(CapitalAPIError, "ACCOUNT_NOT_ACTIVATED"):
+            provider.session_headers()
+        self.assertEqual([call[1] for call in transport.calls], [
+            "/api/v1/session", "/api/v1/session", "/api/v1/accounts"
         ])
-        with self.assertRaisesRegex(CapitalAPIError, "ACTIVE_ACCOUNT_MISMATCH"):
-            self.provider(transport).discover_account()
-        self.assertEqual(len(transport.calls), 2)
+
+    def test_user_selected_account_is_activated_and_read_back(self):
+        transport = FakeTransport([
+            auth_response(), active_session_response(), accounts_response(),
+            CapitalDemoHTTPResponse(200, {}, {"dealingEnabled": True}),
+            active_session_response(account="DEMO-1"),
+        ])
+        provider = self.provider(transport)
+        account = provider.activate_account("DEMO-1")
+        self.assertEqual(account.account_id, "DEMO-1")
+        self.assertEqual(provider.verified_account, account)
+        self.assertEqual(transport.calls[3][0:2], ("PUT", "/api/v1/session"))
+        self.assertEqual(transport.calls[3][3], {"accountId": "DEMO-1"})
+        self.assertEqual(provider.session_headers()["CST"], "cst-secret")
+
+    def test_rejects_active_account_not_present_in_discovered_accounts(self):
+        response = CapitalDemoHTTPResponse(200, {}, {"accounts": [{
+            "accountId": "OTHER", "accountType": "CFD",
+            "status": "ENABLED", "currency": "USD",
+        }]})
+        transport = FakeTransport([
+            auth_response(), active_session_response(account="DEMO-1"), response
+        ])
+        with self.assertRaisesRegex(CapitalAPIError, "ACTIVE_ACCOUNT_NOT_LISTED"):
+            self.provider(transport).discover_accounts()
 
     def test_rejects_non_cfd_or_disabled_account(self):
         for response in (accounts_response("SPREADBET"), accounts_response(status="DISABLED")):
@@ -152,25 +169,20 @@ class CapitalDemoSessionProviderTests(unittest.TestCase):
 
 
 
-    def test_session_headers_reverify_account_after_idle_session_expiry(self):
+    def test_session_headers_require_reactivation_after_session_expiry(self):
         clock = FakeClock()
         transport = FakeTransport([
             auth_response(token_suffix="-1"), active_session_response(), accounts_response(),
-            auth_response(token_suffix="-2"), active_session_response(), accounts_response(),
+            CapitalDemoHTTPResponse(200, {}, {"dealingEnabled": True}),
+            active_session_response(account="DEMO-1"),
+            auth_response(token_suffix="-2"),
         ])
         provider = self.provider(transport, clock)
-
-        first_headers = provider.session_headers()
-        self.assertEqual(provider.verified_account.account_id, "DEMO-1")
+        provider.activate_account("DEMO-1")
+        self.assertEqual(provider.session_headers()["CST"], "cst-secret-1")
         clock.advance(timedelta(minutes=9))
-        second_headers = provider.session_headers()
-
-        self.assertNotEqual(first_headers["CST"], second_headers["CST"])
-        self.assertEqual(provider.verified_account.account_id, "DEMO-1")
-        self.assertEqual([call[1] for call in transport.calls], [
-            "/api/v1/session", "/api/v1/session", "/api/v1/accounts",
-            "/api/v1/session", "/api/v1/session", "/api/v1/accounts",
-        ])
+        with self.assertRaisesRegex(CapitalAPIError, "ACCOUNT_NOT_ACTIVATED"):
+            provider.session_headers()
 
     def test_concurrent_authentication_creates_only_one_session(self):
         import threading
