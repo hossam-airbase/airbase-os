@@ -2,48 +2,49 @@
 
 **An open-source, risk-first operating system for automated trading research and execution.**
 
-Airbase is intended to combine quantitative research, reusable indicators and strategies, portfolio-level risk controls, broker connectivity, and continuous position supervision.
+Airbase combines quantitative research foundations, reusable indicators and strategies, portfolio-level risk controls, broker connectivity and continuous position supervision.
 
-> **Safety notice:** Airbase is in foundational development. It is not production-ready and must not be connected to a real-money account. No strategy or system can guarantee profits or uninterrupted capital growth.
+> **Safety notice:** Airbase remains a development/DEMO acceptance system, not a production trading platform. Do not connect a real-money account or rely on it for capital management. No strategy or system can guarantee profits or uninterrupted capital growth.
 
 ## Project principles
 
 1. Capital preservation precedes trade frequency.
-2. Strategies propose trade intents; independent risk controls authorize or reject them.
+2. Strategies propose versioned intents; independent risk controls authorize or reject them.
 3. Order management and broker reconciliation are separate from strategy logic.
 4. Expiry of permission to open new positions must not silently interrupt management of existing positions.
 5. Broker state is authoritative for actual orders, fills, positions and account status.
 6. AI supports research and decision-making but cannot bypass deterministic risk controls.
-7. Research, backtesting and live execution must share explicit, testable semantics.
+7. Research, backtesting and execution must share explicit, testable semantics.
 
 ## Development status
 
-The repository is in its foundation phase. TDP-001 Phase 2 adds SQLAlchemy persistence with a PostgreSQL production target, atomic order/outbox writes, payload-aware idempotency, and simulated-broker reconciliation. CI validates SQLite unit tests and a PostgreSQL integration path. This remains a development foundation, not a production trading system.
+TDP-001 through TDP-007A are integrated into `main`. The current foundation includes:
+- PostgreSQL-backed persistence, transactional outbox, simulated-broker reconciliation and immutable lifecycle journal.
+- Durable fill/position ledger, broker-truth reconciliation contracts, settlement controls and immutable correction/replay.
+- Deterministic risk controls, kill-switch audit and guarded protective-exit lifecycle.
+- Firebase identity verification and authenticated Next.js workspace.
+- Capital.com DEMO authentication, broker account discovery, explicit account selection and broker read-back verification.
 
-Production foundation under development:
-- Python domain/core services; evaluate Rust only where profiling justifies it.
-- PostgreSQL as the production system of record.
-- Event-driven contracts and transactional outbox.
-- Broker adapters behind stable interfaces.
-- Isolated strategy runtime.
-- Versioned indicator and strategy libraries.
-- Independent risk, OMS, reconciliation and position-management domains.
-- Explicit demo/live account identity and live-entry authorization.
+The account-selection API/UI is implemented but has **not yet completed a real broker acceptance run or hosted deployment**. The initial hosted profile is a single-instance, process-local DEMO slice; it is not a production credential vault and cannot be horizontally scaled.
 
-## Contributing
+## Current operating boundaries
 
-We welcome research, implementation proposals, AI/quantitative ideas, tests, documentation and independent review. See [CONTRIBUTING.md](CONTRIBUTING.md).
+- `CAP_ENV=demo` and `CAP_ALLOW_TRADING=false`.
+- No LIVE credential path, LIVE account activation, order submission or autonomous strategy execution is enabled by the workspace.
+- No real-money account should be connected.
+- DEMO account selection is not an OMS/risk authorization.
+- Broker credentials and ephemeral session tokens remain process-local and are lost on restart/sleep; re-authentication is required.
+- Do not run more than one API worker or replica.
 
-The project will keep collaboration accessible during its foundation phase. Changes affecting capital safety, authorization, broker execution or data integrity should include tests and clear technical rationale, without unnecessary process barriers.
+See [API deployment and DEMO acceptance](docs/API_DEPLOYMENT.md), [web architecture](docs/WEB_FRONTEND.md), and the [DEMO account-selection runbook](documentation/operations/CAPITAL_DEMO_WORKSPACE_ACCOUNT_SELECTION_RUNBOOK.md).
 
-## Security
+## Engineering roadmap
 
-Never commit credentials, API tokens, personal account data or live trading records. See [SECURITY.md](SECURITY.md).
-
-## License
-
-Apache-2.0. See [LICENSE](LICENSE).
-
+1. Complete supervised DEMO account discovery and explicit account-switch acceptance.
+2. Implement TDP-008 broker order/position reconciliation and operational discrepancy alerting.
+3. Replace process-local broker sessions with a KMS-backed encrypted credential/session vault, distributed locking/fencing and revocation.
+4. Complete risk, settlement, protective-exit and operational recovery acceptance.
+5. Only after formal security, broker, regulatory and operational reviews, design any LIVE capability as a separately gated release.
 
 ## Simulated outbox worker (development)
 
@@ -65,10 +66,16 @@ Operational settings:
 
 Dead-lettered events are not automatically retried. Alert on them, inspect `last_error`, and run broker reconciliation before any manual redrive.
 
-
 ## Web application
 
-The first Next.js frontend is under [apps/web](apps/web/README.md). It provides Firebase Google and email/password sign-in plus a risk-first workspace shell. It deliberately reports broker and API services as disconnected until the authenticated backend routes are mounted. See [WEB_FRONTEND.md](docs/WEB_FRONTEND.md).
+The Next.js workspace supports Firebase Google and email/password sign-in, Capital.com DEMO authentication, complete account discovery, explicit account selection and broker-side activation read-back. It does not submit orders. See [apps/web](apps/web/README.md).
 
-The web app uses memory-only Firebase authentication in this initial phase. A reload requires sign-in again. The first backend integration verifies Firebase tokens at `/api/v1/identity/me` through a same-origin Next.js proxy; persistent server-managed session cookies remain a separate security-reviewed phase.
-\nThe runnable Firebase identity API is started through the optional `airbase-api` entry point. It verifies identity only; account authorization, broker connectivity, risk services and execution routes remain disabled until explicitly composed and accepted. See [API deployment](docs/API_DEPLOYMENT.md).\n
+## Contributing and security
+
+We welcome research, implementation proposals, quantitative ideas, tests, documentation and independent review. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+Never commit credentials, API tokens, personal account data or live trading records. See [SECURITY.md](SECURITY.md).
+
+## License
+
+Apache-2.0. See [LICENSE](LICENSE).
