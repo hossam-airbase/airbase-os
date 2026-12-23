@@ -145,5 +145,31 @@ class PostgreSQLPositionLedgerTests(unittest.TestCase):
         self.assertEqual(result.discrepancy_count, 2)
 
 
+    def test_postgres_conflicting_duplicate_fill_is_rejected_without_projection_change(self):
+        original = self.fill("F-PG-CONFLICT", quantity="0.2", price="1.1000")
+        self.assertTrue(self.ledger.record_fill(original))
+        conflicting = self.fill("F-PG-CONFLICT", quantity="0.3", price="1.1000")
+        with self.assertRaisesRegex(ValueError, "conflicting ledger payload"):
+            self.ledger.record_fill(conflicting)
+        position = self.ledger.get_position(
+            self.account, "DEMO", "EURUSD", Decimal("1.2")
+        )
+        self.assertEqual(position.net_quantity, Decimal("0.2"))
+        self.assertEqual(position.version, 1)
+
+    def test_postgres_unrelated_source_event_conflict_is_not_suppressed(self):
+        from sqlalchemy.exc import IntegrityError
+        first = self.fill("F-PG-SOURCE-1", quantity="0.1", price="1.1000")
+        second = self.fill("F-PG-SOURCE-2", quantity="0.2", price="1.2000")
+        self.assertTrue(self.ledger.record_fill(first, source_event_key="source:unique"))
+        with self.assertRaises(IntegrityError):
+            self.ledger.record_fill(second, source_event_key="source:unique")
+        position = self.ledger.get_position(
+            self.account, "DEMO", "EURUSD", Decimal("1.3")
+        )
+        self.assertEqual(position.net_quantity, Decimal("0.1"))
+        self.assertEqual(position.version, 1)
+
+
 if __name__ == "__main__":
     unittest.main()
