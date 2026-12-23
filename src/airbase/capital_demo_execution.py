@@ -121,6 +121,13 @@ class CapitalDemoExecutionAdapter:
             raise PermissionError("CAPITAL_DEMO_ACCOUNT_NOT_ENABLED")
 
     @staticmethod
+    def _safe_path_identifier(value: str, field: str) -> str:
+        if (not isinstance(value, str) or not value
+                or any(ch not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-" for ch in value)):
+            raise ValueError(f"Invalid {field}")
+        return value
+
+    @staticmethod
     def _positive_decimal(value, field: str) -> Decimal:
         try:
             result = Decimal(str(value))
@@ -169,8 +176,9 @@ class CapitalDemoExecutionAdapter:
     def confirm_submission(self, deal_reference: str) -> CapitalDemoConfirmation:
         if not self.enabled:
             raise PermissionError("CAPITAL_DEMO_EXECUTION_DISABLED")
-        if not isinstance(deal_reference, str) or not deal_reference:
-            raise ValueError("deal_reference is required")
+        deal_reference = self._safe_path_identifier(deal_reference, "deal_reference")
+        if not self.enabled:
+            raise PermissionError("CAPITAL_DEMO_EXECUTION_DISABLED")
         self._verify_account_scope()
         response = self.transport.request(
             "GET", f"/api/v1/confirms/{deal_reference}", self.headers)
@@ -191,8 +199,7 @@ class CapitalDemoExecutionAdapter:
                               deal_id: str) -> dict:
         """Close one verified whole deal only; partial/reduce-only is unsupported."""
         self._require_enabled(account_id, environment)
-        if not isinstance(deal_id, str) or not deal_id:
-            raise ValueError("deal_id is required")
+        deal_id = self._safe_path_identifier(deal_id, "deal_id")
         self._verify_account_scope()
         position = self.transport.request(
             "GET", f"/api/v1/positions/{deal_id}", self.headers)
