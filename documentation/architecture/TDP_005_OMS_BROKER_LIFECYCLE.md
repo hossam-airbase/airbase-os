@@ -1,6 +1,6 @@
 # TDP-005 — OMS and Broker Order Lifecycle
 
-**Status:** Architecture and contract specification; implementation not yet authorized for live dispatch  
+**Status:** OMS lifecycle journal implemented; guarded Capital.com DEMO adapter added but not yet accepted for broker dispatch. LIVE disabled  
 **Parent baseline:** PR #6 head `c7657b12203d190b09c61ebc0c63298a1f4addcd`  
 **Branch:** `work/tdp-005-oms-broker-lifecycle`  
 **Execution mode:** simulator first; Capital.com DEMO only after contract tests; LIVE disabled.
@@ -229,7 +229,17 @@ The next quant workstream should be isolated:
 
 Model outputs remain advisory. Deterministic risk controls remain the sole authorization boundary.
 
-## 13. Exit criteria
+## 13. Current implementation status (2026-12-23)
+
+- TDP-005A OMS lifecycle journal is implemented in PR #7. The initial lifecycle head/event is transactionally committed with the order and outbox row; transitions use expected aggregate versions, PostgreSQL row locking, and append-only event triggers.
+- PostgreSQL acceptance has passed on commit `26709df1f21b09db69f496ba3792105e82cd47d6`: all four lifecycle-specific PostgreSQL tests executed, and the complete CI suite reported 147 tests. Runs: `51227022984` (push) and `51227030470` (pull request).
+- TDP-005B adds a disabled-by-default, one-shot DEMO execution adapter and fake-transport contract tests. It is not registered with the generic at-least-once outbox and has no LIVE host/path.
+- Latest adapter CI is being validated on the current branch head. Do not treat earlier lifecycle-only CI as proof that the new adapter tests pass.
+- Remaining order mutation paths (cancellation, rejection, broker reconciliation and fill-driven transitions) still need to be routed through the lifecycle journal before broker-backed OMS integration.
+
+See [CAPITAL_DEMO_EXECUTION_ADAPTER.md](CAPITAL_DEMO_EXECUTION_ADAPTER.md) for its exact scope and broker limitations.
+
+## 14. Exit criteria
 
 TDP-005 is complete only when:
 1. OMS lifecycle state machine and event journal are implemented and tested.
