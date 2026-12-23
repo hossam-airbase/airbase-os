@@ -22,6 +22,9 @@ This API does not expose order submission. Account activation does not grant OMS
 
 ## 2. Hosting constraints
 
+Render documents free web services as available without a payment method for its initial free-deploy tutorial. Free services spin down after 15 minutes without inbound traffic, can take about a minute to start again, and have ephemeral local filesystems. These constraints are suitable only for supervised acceptance, not production or unattended trading. See [Render's free deployment guide](https://render.com/docs/free) and [first deployment guide](https://render.com/docs/your-first-deploy).
+
+
 This release is deliberately constrained:
 - Exactly one API worker and one instance. `AIRBASE_API_WORKERS` must be `1`.
 - The provider, broker credentials and ephemeral session tokens are process-local.
