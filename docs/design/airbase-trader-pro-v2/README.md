@@ -12,8 +12,11 @@ V2 replaces the fixed-dashboard visual model with a workspace-first, chart-centr
 - [Screen and workspace map](05-screen-and-workspace-map.md)
 - [Reference patterns](06-reference-patterns.md)
 
-## Design artifacts
-The approved concept archive contains the interactive HTML workstation, PNG references, SVG engineering drawings and validation scripts. The prototype has no broker connectivity, credentials, network order route or execution capability; all market/account values are synthetic. The archive is available in the conversation deliverables as Airbase Trader Pro Design V2.0.0.
+## Engineering drawings
+- [Workbench layout blueprint](drawings/workbench-layout.svg)
+- [Order authorization and reconciliation flow](drawings/order-authorization-flow.svg)
+
+The interactive HTML workstation, PNG visual references and validation scripts remain in the companion concept archive supplied with this delivery. The prototype has no broker connectivity, credentials, network order route or execution capability; all market/account values are synthetic. See [validation and limitations](VALIDATION.md).
 
 ## Normative rules
 1. Workspaces are the primary user context; screens are functional destinations within them.
