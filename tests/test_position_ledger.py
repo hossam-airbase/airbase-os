@@ -55,6 +55,19 @@ class PositionLedgerTests(unittest.TestCase):
         self.assertEqual(p.net_quantity, Decimal("0.2"))
         self.assertEqual(p.version, 1)
 
+
+    def test_conflicting_duplicate_fill_identity_is_rejected(self):
+        original = self.fill("F-CONFLICT", "BUY", "0.2", "1.1", "0.01")
+        self.assertTrue(self.ledger.record_fill(original))
+        conflicting = self.fill("F-CONFLICT", "BUY", "0.3", "1.1", "0.01")
+        with self.assertRaisesRegex(ValueError, "conflicting ledger payload"):
+            self.ledger.record_fill(conflicting)
+        position = self.ledger.get_position(
+            self.account, "DEMO", "EURUSD", Decimal("1.2")
+        )
+        self.assertEqual(position.net_quantity, Decimal("0.2"))
+        self.assertEqual(position.version, 1)
+
     def test_fill_can_reduce_flatten_and_reverse_position(self):
         self.ledger.record_fill(self.fill("F-LONG", "BUY", "1", "100"))
         self.ledger.record_fill(self.fill("F-REVERSE", "SELL", "1.5", "90"))
