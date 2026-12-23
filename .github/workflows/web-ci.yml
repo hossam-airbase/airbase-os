@@ -15,18 +15,25 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: web-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   validate:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: apps/web
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
         with:
           node-version: "24"
       - name: Install dependencies
+        # npm ci is required once a reviewed package-lock.json is committed.
         run: npm install --no-audit --no-fund
       - name: Type-check
         run: npm run typecheck

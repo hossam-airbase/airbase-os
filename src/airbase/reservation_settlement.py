@@ -56,20 +56,31 @@ class FillBackedReservationSettlement:
                 broker_fill_id=broker_fill_id, fill_notional=amount, recorded_at=now)
             dialect = self.engine.dialect.name
             if dialect == "postgresql":
-                inserted = conn.execute(pg_insert(settlements).values(**values)
+                inserted_id = conn.execute(
+                    pg_insert(settlements).values(**values)
                     .on_conflict_do_nothing(
                         index_elements=[settlements.c.account_id,
                                         settlements.c.environment,
-                                        settlements.c.broker_fill_id]))
+                                        settlements.c.broker_fill_id])
+                    .returning(settlements.c.settlement_id)
+                ).scalar_one_or_none()
             elif dialect == "sqlite":
-                inserted = conn.execute(sqlite_insert(settlements).values(**values)
+                inserted_id = conn.execute(
+                    sqlite_insert(settlements).values(**values)
                     .on_conflict_do_nothing(
                         index_elements=[settlements.c.account_id,
                                         settlements.c.environment,
-                                        settlements.c.broker_fill_id]))
+                                        settlements.c.broker_fill_id])
+                    .returning(settlements.c.settlement_id)
+                ).scalar_one_or_none()
             else:
-                inserted = conn.execute(insert(settlements).values(**values))
-            if inserted.rowcount != 1:
+                inserted_id = conn.execute(
+                    insert(settlements).values(**values)
+                    .returning(settlements.c.settlement_id)
+                ).scalar_one_or_none()
+            # RETURNING is authoritative for INSERT .. ON CONFLICT outcome;
+            # DBAPI rowcount is not used as an insertion signal.
+            if inserted_id is None:
                 prior_fill = conn.execute(select(settlements).where(
                     settlements.c.account_id == account_id,
                     settlements.c.environment == environment,

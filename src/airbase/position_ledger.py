@@ -367,7 +367,51 @@ class PositionLedgerRepository:
                 ))
             inserted = True
         except IntegrityError:
-            # A duplicate delivery rolls back both the fill and projection update.
+            # Only an identical broker fill is a harmless replay. A reused broker
+            # identity with changed economics is a broker-truth conflict and must
+            # never be silently treated as a duplicate.
+            with self.engine.connect() as conn:
+                existing = conn.execute(select(fills).where(and_(
+                    fills.c.account_id == fill.account_id,
+                    fills.c.environment == fill.environment,
+                    fills.c.broker_fill_id == fill.broker_fill_id,
+                ))).mappings().first()
+            if existing is None:
+                # The integrity failure came from another constraint (for example
+                # a conflicting source-event key); preserve the original failure.
+                raise
+            expected = {
+                "instrument": fill.instrument,
+                "direction": fill.direction,
+                "quantity": q,
+                "price": price,
+                "commission": commission,
+                "currency": fill.currency,
+            }
+            if fill.order_id is not None:
+                expected["order_id"] = str(fill.order_id)
+            for field, value in expected.items():
+                actual = existing[field]
+                if field == "order_id" and actual is not None:
+                    actual = str(actual)
+                elif field in {"quantity", "price", "commission"}:
+                    actual = _decimal(actual)
+                if actual != value:
+                    raise ValueError(
+                        "Broker fill reference reused with conflicting "
+                        f"ledger payload ({field})."
+                    )
+            if fill.executed_at is not None:
+                actual_time = existing["executed_at"]
+                expected_time = fill.executed_at
+                if actual_time.tzinfo is None:
+                    actual_time = actual_time.replace(tzinfo=timezone.utc)
+                if expected_time.tzinfo is None:
+                    expected_time = expected_time.replace(tzinfo=timezone.utc)
+                if actual_time.astimezone(timezone.utc) != expected_time.astimezone(timezone.utc):
+                    raise ValueError(
+                        "Broker fill reference reused with conflicting ledger payload (executed_at)."
+                    )
             inserted = False
         # Settlement is deliberately replayed even for duplicate fill delivery:
         # this closes the crash window between ledger commit and reservation update.
