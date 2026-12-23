@@ -72,21 +72,21 @@ class OMSLifecycleIntegrationTests(unittest.TestCase):
                           side_effect=RuntimeError("injected journal failure")):
             with self.assertRaisesRegex(RuntimeError, "injected journal failure"):
                 self.repository.complete_outbox(
-                    claimed["event_id"], claimed["lock_token"], result.order_id,
+                    claimed["event_id"], claimed["lock_token"], str(result.order_id),
                     "ACCEPTED", "broker-order-atomic",
                 )
-        order = self.repository.get_order(result.order_id)
+        order = self.repository.get_order(str(result.order_id))
         pending = self.repository.pending_outbox()
         self.assertEqual(order["status"], "SUBMISSION_PENDING")
         self.assertEqual(len(pending), 1)
-        self.assertEqual(len(self.journal.events(result.order_id)), 1)
+        self.assertEqual(len(self.journal.events(str(result.order_id))), 1)
 
         self.assertTrue(self.repository.complete_outbox(
-            claimed["event_id"], claimed["lock_token"], result.order_id,
+            claimed["event_id"], claimed["lock_token"], str(result.order_id),
             "ACCEPTED", "broker-order-atomic",
         ))
-        order = self.repository.get_order(result.order_id)
-        events = self.journal.events(result.order_id)
+        order = self.repository.get_order(str(result.order_id))
+        events = self.journal.events(str(result.order_id))
         self.assertEqual(order["status"], "ACCEPTED")
         self.assertEqual(order["broker_order_id"], "broker-order-atomic")
         self.assertEqual([event["aggregate_version"] for event in events], [1, 2])
@@ -148,12 +148,12 @@ class OMSLifecycleIntegrationTests(unittest.TestCase):
         result = self.oms.submit(self.intent)
         claimed = self.repository.claim_outbox(limit=1, lease_seconds=30)[0]
         updated, dead = self.repository.retry_outbox(
-            claimed["event_id"], claimed["lock_token"], result.order_id,
+            claimed["event_id"], claimed["lock_token"], str(result.order_id),
             1, "simulated ambiguous transport", max_attempts=1,
         )
         self.assertTrue(updated)
         self.assertTrue(dead)
-        events = self.journal.events(result.order_id)
+        events = self.journal.events(str(result.order_id))
         self.assertEqual(events[-1]["to_status"], "SUBMISSION_UNKNOWN")
         self.assertEqual(events[-1]["source"], "OUTBOX")
 
