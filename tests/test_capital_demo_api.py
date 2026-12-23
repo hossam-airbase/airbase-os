@@ -3,6 +3,7 @@ import json
 import unittest
 
 from airbase.capital_demo_api import CapitalDemoAccountApi, CapitalDemoConnectionRegistry
+from airbase.safety_audit import SafetyAuthorizationError
 
 
 class FakeAccount:
@@ -37,7 +38,7 @@ class FakeProvider:
 class FakeVerifier:
     def verify(self, token):
         if token != "valid":
-            raise ValueError("invalid")
+            raise SafetyAuthorizationError("FIREBASE_TOKEN_INVALID_OR_REVOKED")
         return {"sub": "firebase-user-1", "auth_time": 1766000000}
 
 
@@ -66,9 +67,7 @@ def invoke(app, path, method="GET", body=None, token="valid"):
 
 class CapitalDemoAccountApiTests(unittest.TestCase):
     def setUp(self):
-        self.registry = CapitalDemoConnectionRegistry(
-            provider_factory=FakeProvider
-        )
+        self.registry = CapitalDemoConnectionRegistry(provider_factory=FakeProvider)
         self.app = CapitalDemoAccountApi(FakeVerifier(), self.registry)
         self.prefix = "/api/v1/broker/capital/DEMO"
 
@@ -82,9 +81,7 @@ class CapitalDemoAccountApiTests(unittest.TestCase):
         self.assertEqual(result["broker_active_account_id"], "broker-default")
 
     def test_connect_rejects_missing_credentials(self):
-        status, result = invoke(self.app, self.prefix + "/connect", "POST", {
-            "api_key": "key",
-        })
+        status, result = invoke(self.app, self.prefix + "/connect", "POST", {"api_key": "key"})
         self.assertEqual(status, 400)
         self.assertEqual(result["error"], "CAPITAL_CREDENTIALS_REQUIRED")
 
@@ -92,9 +89,7 @@ class CapitalDemoAccountApiTests(unittest.TestCase):
         invoke(self.app, self.prefix + "/connect", "POST", {
             "api_key": "key", "identifier": "user", "api_password": "password",
         })
-        status, result = invoke(self.app, self.prefix + "/account", "PUT", {
-            "account_id": "demo-1",
-        })
+        status, result = invoke(self.app, self.prefix + "/account", "PUT", {"account_id": "demo-1"})
         self.assertEqual(status, 200)
         self.assertTrue(result["verified_active"])
         self.assertEqual(result["selected_account"]["account_id"], "demo-1")
@@ -103,9 +98,7 @@ class CapitalDemoAccountApiTests(unittest.TestCase):
         invoke(self.app, self.prefix + "/connect", "POST", {
             "api_key": "key", "identifier": "user", "api_password": "password",
         })
-        status, result = invoke(self.app, self.prefix + "/account", "PUT", {
-            "account_id": "demo-2",
-        })
+        status, result = invoke(self.app, self.prefix + "/account", "PUT", {"account_id": "demo-2"})
         self.assertEqual(status, 400)
         self.assertEqual(result["error"], "CAPITAL_DEMO_ACCOUNT_NOT_ENABLED")
 
