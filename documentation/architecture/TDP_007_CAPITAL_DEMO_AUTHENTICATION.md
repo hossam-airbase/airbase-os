@@ -14,8 +14,10 @@ The provider does not place, amend, or close orders. OMS, durable risk reservati
 - Production transport pins every request to the official DEMO host.
 - Session creation is serialized with an in-process reentrant lock. Concurrent callers share one successful session creation; this is not a distributed lock.
 - Session reuse expires conservatively after nine minutes of provider-observed inactivity, ahead of Capital.com's documented ten-minute inactivity limit.
-- Authentication requires both CST and X-SECURITY-TOKEN response headers and exact active-account match.
+- Authentication requires both CST and X-SECURITY-TOKEN response headers.
+- Active-account identity is verified independently with authenticated `GET /api/v1/session`, rather than assumed from the `POST /session` response.
 - Discovery requires exactly one matching account with status ENABLED and accountType CFD.
+- Session headers are withheld until account discovery succeeds.
 - Stable error codes avoid echoing credentials or response bodies.
 - No automatic retry is performed on authentication or account discovery errors.
 
@@ -54,6 +56,7 @@ Never store CST or X-SECURITY-TOKEN as long-lived GitHub secrets. They are ephem
 - At the nine-minute provider-idle boundary: a fresh authentication is required before returning session headers.
 - Before the idle boundary: the current session is reused.
 - Eight concurrent callers: one authentication request is made and all callers receive the same established session.
+- Active-account verification: authentication response alone is insufficient; authenticated `GET /session` must return the configured account ID before headers are released.
 - The concurrency guarantee is process-local. Multi-process session ownership remains a deployment blocker, not something this test claims to solve.
 
 ## Broker specification caveats
