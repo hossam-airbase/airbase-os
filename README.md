@@ -1,10 +1,17 @@
-# Airbase OS
+# Airbase Trader Pro
 
 **An open-source, risk-first operating system for automated trading research and execution.**
 
-Airbase combines quantitative research foundations, reusable indicators and strategies, portfolio-level risk controls, broker connectivity and continuous position supervision.
+Airbase Trader Pro combines quantitative research foundations, reusable indicators and strategies, portfolio-level risk controls, broker connectivity and continuous position supervision.
 
-> **Safety notice:** Airbase remains a development/DEMO acceptance system, not a production trading platform. Do not connect a real-money account or rely on it for capital management. No strategy or system can guarantee profits or uninterrupted capital growth.
+> **Safety notice:** Airbase Trader Pro remains a development/DEMO acceptance system, not a production trading platform. Do not connect a real-money account or rely on it for capital management. No strategy or system can guarantee profits or uninterrupted capital growth.
+
+
+## Engineering documentation
+
+The approved [Airbase Trader Pro Engineering Documentation Package v1.0.0](docs/engineering/airbase-trader-pro/v1.0.0/README.md) is the versioned product and engineering baseline. See the [engineering documentation index](docs/engineering/README.md) and the [current repository implementation snapshot](docs/engineering/airbase-trader-pro/REPOSITORY-IMPLEMENTATION-STATUS.md) before planning implementation work.
+
+**Documentation is not production authorization.** The current repository remains DEMO-stage; keep `CAP_ENV=demo` and `CAP_ALLOW_TRADING=false`. No LIVE trading is authorized by this documentation merge.
 
 ## Project principles
 
