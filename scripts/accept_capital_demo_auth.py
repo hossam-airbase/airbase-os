@@ -43,7 +43,7 @@ def main() -> int:
             transport=UrllibCapitalDemoSessionTransport(),
         )
         accounts = provider.discover_accounts()
-        active_account_id = provider._session.active_account_id
+        active_account_id = provider.active_account_id
         selected_account = provider.discover_account() if selected_account_id else None
     except CapitalAPIError as exc:
         # CapitalAPIError messages are stable codes, never broker response
