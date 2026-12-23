@@ -33,6 +33,7 @@ orders = Table(
     Column("environment", String(16), nullable=False),
     Column("instrument", String(64), nullable=False),
     Column("direction", String(8), nullable=False),
+    Column("order_kind", String(24), nullable=False, default="ENTRY"),
     Column("quantity", Numeric(28, 12), nullable=False),
     Column("status", String(32), nullable=False),
     Column("broker_order_id", String(128)),
@@ -108,7 +109,7 @@ class OrderRepository:
         now = datetime.now(timezone.utc)
         row = {
             "order_id": order_id, "idempotency_key": str(intent.idempotency_key),
-            "payload_hash": digest, **payload, "status": status,
+            "payload_hash": digest, **payload, "order_kind": "ENTRY", "status": status,
             "broker_order_id": None, "created_at": now, "updated_at": now,
         }
         try:
@@ -132,6 +133,59 @@ class OrderRepository:
             if existing["payload_hash"] != digest:
                 raise IdempotencyConflict(
                     "Idempotency key was already used with a different order payload."
+                )
+            return existing, False
+
+    def create_protective_exit(self, request: Any) -> tuple[dict[str, Any], bool]:
+        """Persist a validated reduce-only exit and its outbox event atomically."""
+        payload = {
+            "order_id": str(uuid4()),
+            "client_order_id": None,
+            "account_id": request.account_id,
+            "environment": request.environment,
+            "instrument": request.instrument,
+            "direction": request.direction.value,
+            "quantity": str(request.quantity),
+            "idempotency_key": str(request.idempotency_key),
+            "reduce_only": True,
+            "position_version": int(request.position_version),
+            "position_quantity": str(request.position_quantity),
+            "reason": request.reason,
+        }
+        payload["client_order_id"] = payload["order_id"]
+        # Include reduce-only semantics and the source position version in the hash.
+        digest_payload = {k: v for k, v in payload.items()
+                          if k not in ("order_id", "client_order_id")}
+        digest = hashlib.sha256(json.dumps(digest_payload, sort_keys=True,
+            separators=(",", ":")).encode()).hexdigest()
+        now = datetime.now(timezone.utc)
+        row = {
+            "order_id": payload["order_id"], "idempotency_key": payload["idempotency_key"],
+            "payload_hash": digest, "account_id": payload["account_id"],
+            "environment": payload["environment"], "instrument": payload["instrument"],
+            "direction": payload["direction"], "order_kind": "PROTECTIVE_EXIT",
+            "quantity": request.quantity,
+            "status": "PROTECTIVE_EXIT_PENDING", "broker_order_id": None,
+            "created_at": now, "updated_at": now,
+        }
+        try:
+            with self.engine.begin() as conn:
+                conn.execute(insert(orders).values(**row))
+                conn.execute(insert(outbox).values(
+                    event_id=str(uuid4()), aggregate_id=payload["order_id"],
+                    event_type="ProtectiveExitRequested", payload=payload,
+                    created_at=now, published_at=None, attempts=0,
+                    available_at=now, locked_until=None, lock_token=None,
+                ))
+            return row, True
+        except IntegrityError:
+            existing = self.get_by_key(payload["account_id"], payload["environment"],
+                                       payload["idempotency_key"])
+            if existing is None:
+                raise
+            if existing["payload_hash"] != digest:
+                raise IdempotencyConflict(
+                    "Protective exit idempotency key reused with a different payload."
                 )
             return existing, False
 
@@ -162,7 +216,8 @@ class OrderRepository:
     def unresolved_orders(self) -> list[dict[str, Any]]:
         with self.engine.connect() as conn:
             rows = conn.execute(select(orders).where(
-                orders.c.status.in_(["SUBMISSION_PENDING", "SUBMISSION_UNKNOWN"])
+                orders.c.status.in_(["SUBMISSION_PENDING", "SUBMISSION_UNKNOWN",
+                                     "PROTECTIVE_EXIT_UNKNOWN"])
             )).mappings().all()
         return [dict(row) for row in rows]
 
@@ -216,6 +271,46 @@ class OrderRepository:
             ).values(status=status, broker_order_id=broker_order_id, updated_at=now))
             return True
 
+    def block_protective_exit_before_dispatch(self, event_id: str, lock_token: str,
+                                               order_id: str, reason: str,
+                                               status: str = "PROTECTIVE_EXIT_BLOCKED") -> bool:
+        """Stop a stale protective intent; a fresh position snapshot is required."""
+        now = datetime.now(timezone.utc)
+        with self.engine.begin() as conn:
+            result = conn.execute(update(outbox).where(
+                outbox.c.event_id == event_id,
+                outbox.c.lock_token == lock_token,
+                outbox.c.published_at.is_(None),
+            ).values(published_at=now, locked_until=None, lock_token=None,
+                     last_error=reason[:2000]))
+            if result.rowcount != 1:
+                return False
+            changed = conn.execute(update(orders).where(
+                orders.c.order_id == order_id,
+                orders.c.status == "PROTECTIVE_EXIT_PENDING",
+            ).values(status=status, updated_at=now))
+            return changed.rowcount == 1
+
+    def block_entry_before_dispatch(self, event_id: str, lock_token: str,
+                                    order_id: str, reason: str, status: str = "SUBMISSION_BLOCKED") -> bool:
+        """Atomically block an unsent entry after the safety fence rejects it."""
+        now = datetime.now(timezone.utc)
+        with self.engine.begin() as conn:
+            result = conn.execute(update(outbox).where(
+                outbox.c.event_id == event_id,
+                outbox.c.lock_token == lock_token,
+                outbox.c.published_at.is_(None),
+            ).values(published_at=now, locked_until=None, lock_token=None,
+                     last_error=reason[:2000]))
+            if result.rowcount != 1:
+                return False
+            conn.execute(update(orders).where(
+                orders.c.order_id == order_id,
+                orders.c.status.in_(["SUBMISSION_PENDING", "SUBMISSION_UNKNOWN",
+                                    "PROTECTIVE_EXIT_UNKNOWN"]),
+            ).values(status=status, updated_at=now))
+            return True
+
     def acknowledge_outbox(self, event_id: str, lock_token: str) -> bool:
         now = datetime.now(timezone.utc)
         with self.engine.begin() as conn:
@@ -263,7 +358,8 @@ class OrderRepository:
         with self.engine.begin() as conn:
             result = conn.execute(update(orders).where(
                 orders.c.order_id == order_id,
-                orders.c.status.in_(["SUBMISSION_PENDING", "SUBMISSION_UNKNOWN"]),
+                orders.c.status.in_(["SUBMISSION_PENDING", "SUBMISSION_UNKNOWN",
+                                    "PROTECTIVE_EXIT_UNKNOWN"]),
             ).values(
                 status="ACCEPTED", broker_order_id=broker_order_id, updated_at=now,
             ))

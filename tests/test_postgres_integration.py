@@ -19,7 +19,14 @@ class PostgreSQLPersistenceTests(unittest.TestCase):
         with psycopg.connect(conninfo, autocommit=True) as connection:
             connection.execute((migration_dir / "0001_tdp001_phase2_postgresql.sql").read_text(), prepare=False)
             connection.execute((migration_dir / "0002_tdp001_durable_simulator.sql").read_text(), prepare=False)
-            connection.execute("TRUNCATE outbox_events, simulated_broker_orders, orders CASCADE")
+            connection.execute((migration_dir / "0004_tdp004_durable_risk.sql").read_text(), prepare=False)
+            connection.execute((migration_dir / "0005_tdp004_dispatch_fence.sql").read_text(), prepare=False)
+            connection.execute((migration_dir / "0006_tdp004_fill_settlement.sql").read_text(), prepare=False)
+            connection.execute((migration_dir / "0007_tdp004_reservation_dispatch_decision.sql").read_text(), prepare=False)
+            connection.execute((migration_dir / "0008_tdp004_safety_audit.sql").read_text(), prepare=False)
+            connection.execute((migration_dir / "0009_tdp004_order_kind.sql").read_text(), prepare=False)
+            connection.execute((migration_dir / "0010_tdp004_protective_dispatch_fence.sql").read_text(), prepare=False)
+            connection.execute("TRUNCATE risk_exposure_reservations, risk_kill_switches, risk_account_locks, outbox_events, simulated_broker_orders, orders CASCADE")
 
     def setUp(self):
         from airbase.broker import SimulatedBroker
@@ -85,6 +92,85 @@ class PostgreSQLPersistenceTests(unittest.TestCase):
         ids = [row["event_id"] for claim in claims for row in claim]
         self.assertEqual(len(ids), 12)
         self.assertEqual(len(set(ids)), 12)
+
+    def test_oms_reads_persistent_kill_switch_before_entry(self):
+        from airbase.safety import DurableRiskStore
+        from airbase.safety_audit import AuditedSafetyController, AuthenticatedOperator
+        from airbase.oms import OrderManagementSystem
+        from airbase.risk import RiskGate, RiskPolicy
+        from airbase.domain import PlatformState
+        class CIAuth:
+            def authorize(self, credential, permission, account_id, environment):
+                return AuthenticatedOperator("ci-operator", "ci-issuer", "ci-session")
+        account = f"PG-KILL-{uuid4()}"
+        store = DurableRiskStore(self.repository.engine)
+        AuditedSafetyController(self.repository.engine, CIAuth()).set_kill_switch(
+            account, "DEMO", True, "operator emergency stop", "ci-credential")
+        oms = OrderManagementSystem(
+            self.repository, RiskGate(RiskPolicy(max_order_quantity=Decimal("1"))),
+            lambda: PlatformState.TRADING, safety_store=store
+        )
+        with self.assertRaisesRegex(PermissionError, "KILL_SWITCH_ACTIVE"):
+            oms.submit(self.intent(account, uuid4()))
+
+    def test_durable_kill_switch_and_concurrent_reservation_limit(self):
+        from airbase.safety import DurableRiskStore, ReservationLimitExceeded
+        from airbase.safety_audit import AuditedSafetyController, AuthenticatedOperator
+        class CIAuth:
+            def authorize(self, credential, permission, account_id, environment):
+                return AuthenticatedOperator("ci-operator", "ci-issuer", "ci-session")
+        store = DurableRiskStore(self.repository.engine)
+        audit = AuditedSafetyController(self.repository.engine, CIAuth())
+        account = f"PG-RISK-{uuid4()}"
+        audit.set_kill_switch(account, "DEMO", True, "test stop", "ci-credential")
+        self.assertTrue(DurableRiskStore(self.repository.engine).kill_switch_active(account, "DEMO"))
+        self.assertTrue(audit.verify_chain(account, "DEMO"))
+
+        def reserve(_):
+            try:
+                return store.reserve_exposure(
+                    account, "DEMO", "EURUSD", str(uuid4()),
+                    Decimal("60"), Decimal("100"), ttl_seconds=120
+                )
+            except ReservationLimitExceeded:
+                return None
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            results = list(pool.map(reserve, range(8)))
+        self.assertEqual(sum(result is not None for result in results), 1)
+
+    def test_concurrent_protective_exit_dispatch_fence_is_single_authorization(self):
+        from airbase.safety import DurableRiskStore
+        store = DurableRiskStore(self.repository.engine)
+        account = f"PG-PROTECT-{uuid4()}"
+        payload = {
+            "account_id": account, "environment": "DEMO",
+            "idempotency_key": str(uuid4()), "order_id": str(uuid4()),
+        }
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            decisions = list(pool.map(
+                lambda _: store.authorize_protective_dispatch(payload), range(8)))
+        self.assertEqual(decisions.count("AUTHORIZED"), 1)
+        self.assertEqual(decisions.count("UNCERTAIN"), 7)
+
+    def test_postgres_safety_audit_rejects_mutation_and_verifies_hash_chain(self):
+        from sqlalchemy import delete
+        from airbase.safety_audit import (
+            AuditedSafetyController, AuthenticatedOperator, audit_events,
+        )
+        class CIAuth:
+            def authorize(self, credential, permission, account_id, environment):
+                return AuthenticatedOperator("ci-operator", "ci-issuer", "ci-session")
+        account = f"PG-AUDIT-{uuid4()}"
+        audit = AuditedSafetyController(self.repository.engine, CIAuth())
+        audit.set_kill_switch(account, "DEMO", True, "audit immutable test", "ci-credential")
+        self.assertTrue(audit.verify_chain(account, "DEMO"))
+        with self.assertRaises(Exception):
+            with self.repository.engine.begin() as conn:
+                conn.execute(delete(audit_events).where(
+                    audit_events.c.account_id == account,
+                    audit_events.c.environment == "DEMO",
+                ))
 
     def test_restart_replay_and_reconciliation(self):
         account = f"PG-SIM-{uuid4()}"
