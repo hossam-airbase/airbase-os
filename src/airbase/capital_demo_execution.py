@@ -177,8 +177,6 @@ class CapitalDemoExecutionAdapter:
         if not self.enabled:
             raise PermissionError("CAPITAL_DEMO_EXECUTION_DISABLED")
         deal_reference = self._safe_path_identifier(deal_reference, "deal_reference")
-        if not self.enabled:
-            raise PermissionError("CAPITAL_DEMO_EXECUTION_DISABLED")
         self._verify_account_scope()
         response = self.transport.request(
             "GET", f"/api/v1/confirms/{deal_reference}", self.headers)
