@@ -2,20 +2,15 @@
 
 import { getApp, getApps, initializeApp, type FirebaseApp } from "firebase/app";
 import {
-  browserPopupRedirectResolver,
   getAuth,
   inMemoryPersistence,
   initializeAuth,
   type Auth,
 } from "firebase/auth";
+import firebaseAppletConfig from "../../../../../firebase-applet-config.json";
 
 let app: FirebaseApp | undefined;
 let auth: Auth | undefined;
-
-function required(name: string, value: string | undefined): string {
-  if (!value) throw new Error(`Firebase client configuration is missing ${name}.`);
-  return value;
-}
 
 export function getFirebaseAuth(): Auth {
   if (typeof window === "undefined") {
@@ -24,23 +19,22 @@ export function getFirebaseAuth(): Auth {
   if (auth) return auth;
 
   const config = {
-    apiKey: required("NEXT_PUBLIC_FIREBASE_API_KEY", process.env.NEXT_PUBLIC_FIREBASE_API_KEY),
-    authDomain: required("NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN", process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN),
-    projectId: required("NEXT_PUBLIC_FIREBASE_PROJECT_ID", process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID),
-    storageBucket: process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET,
-    messagingSenderId: process.env.NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID,
-    appId: required("NEXT_PUBLIC_FIREBASE_APP_ID", process.env.NEXT_PUBLIC_FIREBASE_APP_ID),
+    apiKey: firebaseAppletConfig.apiKey,
+    authDomain: firebaseAppletConfig.authDomain,
+    projectId: firebaseAppletConfig.projectId,
+    storageBucket: firebaseAppletConfig.storageBucket,
+    messagingSenderId: firebaseAppletConfig.messagingSenderId,
+    appId: firebaseAppletConfig.appId,
   };
 
   app = getApps().length ? getApp() : initializeApp(config);
   try {
-    // Deliberately memory-only: no Firebase ID token or auth state is written to localStorage.
+    // Memory-only persistence keeps ID tokens out of localStorage/sessionStorage.
+    // Omit popupRedirectResolver here so Firebase doesn't block initial auth state on a cross-origin iframe.
     auth = initializeAuth(app, {
       persistence: inMemoryPersistence,
-      popupRedirectResolver: browserPopupRedirectResolver,
     });
   } catch (error) {
-    // Hot reload can re-enter initialization; reuse the already-created Auth instance.
     if ((error as { code?: string }).code !== "auth/already-initialized") throw error;
     auth = getAuth(app);
   }
@@ -49,9 +43,13 @@ export function getFirebaseAuth(): Auth {
 
 export function isFirebaseConfigured(): boolean {
   return Boolean(
-    process.env.NEXT_PUBLIC_FIREBASE_API_KEY &&
-    process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN &&
-    process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID &&
-    process.env.NEXT_PUBLIC_FIREBASE_APP_ID
+    firebaseAppletConfig.apiKey &&
+      firebaseAppletConfig.authDomain &&
+      firebaseAppletConfig.projectId &&
+      firebaseAppletConfig.appId,
   );
+}
+
+export function getFirebaseProjectId(): string {
+  return firebaseAppletConfig.projectId;
 }

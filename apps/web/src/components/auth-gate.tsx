@@ -5,27 +5,23 @@ import { LoginPanel } from "@/components/login-panel";
 import { WorkspaceShell } from "@/components/workspace-shell";
 
 export function AuthGate() {
-  const { user, loading, configured, signOut } = useAirbaseAuth();
+  const { user, configured, signOut } = useAirbaseAuth();
 
   if (!configured) {
     return (
-      <main className="setup-screen">
-        <div className="setup-card">
-          <span className="eyebrow">AIRBASE / INITIAL SETUP</span>
-          <div className="brand-mark">A</div>
-          <h1>Connect the identity layer</h1>
-          <p>Firebase Web App configuration is not present. Add the public NEXT_PUBLIC_FIREBASE_* values from the Airbase OS Development project to the web environment.</p>
-          <p className="muted">No credentials are requested here. Never place Firebase Admin keys, broker credentials or private secrets in browser configuration.</p>
+      <main className="min-h-screen grid place-items-center p-6 bg-[var(--ab-canvas)]">
+        <div className="ab-panel rounded-lg max-w-md w-full p-8">
+          <div className="font-mono text-xs text-[var(--ab-accent)] uppercase tracking-wider">
+            Initial Configuration
+          </div>
+          <h1 className="mt-3 font-display text-2xl font-bold">Identity layer unavailable</h1>
+          <p className="mt-3 text-sm text-[var(--ab-muted)] leading-relaxed">
+            Firebase Web configuration could not be loaded from the applet configuration file.
+          </p>
         </div>
       </main>
     );
   }
 
-  if (loading) {
-    return <main className="loading-screen"><span className="loader" aria-label="Checking sign-in state" /><span>SECURE SESSION CHECK</span></main>;
-  }
-
-  return user
-    ? <WorkspaceShell user={user} onSignOut={signOut} />
-    : <LoginPanel />;
+  return user ? <WorkspaceShell user={user} onSignOut={signOut} /> : <LoginPanel />;
 }

@@ -26,27 +26,36 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
-  const [loading, setLoading] = useState(true);
+  // Memory-only persistence means every fresh load starts signed out; render immediately with zero blocking splash screen.
+  const [loading, setLoading] = useState(false);
   const configured = isFirebaseConfigured();
 
   useEffect(() => {
-    if (!configured) {
-      setLoading(false);
-      return;
-    }
+    if (!configured) return;
+    let active = true;
     let unsubscribe: (() => void) | undefined;
     try {
-      unsubscribe = onAuthStateChanged(getFirebaseAuth(), (nextUser) => {
-        setUser(nextUser);
-        setLoading(false);
-      }, () => {
-        setUser(null);
-        setLoading(false);
-      });
+      const auth = getFirebaseAuth();
+      unsubscribe = onAuthStateChanged(
+        auth,
+        (nextUser) => {
+          if (!active) return;
+          setUser(nextUser);
+          setLoading(false);
+        },
+        () => {
+          if (!active) return;
+          setUser(null);
+          setLoading(false);
+        },
+      );
     } catch {
-      setLoading(false);
+      if (active) setLoading(false);
     }
-    return () => unsubscribe?.();
+    return () => {
+      active = false;
+      unsubscribe?.();
+    };
   }, [configured]);
 
   const value = useMemo<AuthContextValue>(() => ({
