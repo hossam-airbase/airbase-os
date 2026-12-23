@@ -1,105 +1,87 @@
 # Airbase OS Web — architecture and UX specification
 
-**Status:** initial Firebase identity UI and responsive workspace shell implemented. Protected account API route composition and persistent server-managed sessions remain separate acceptance gates; Firebase identity verification is exposed through the runnable ASGI service.
+**Status:** authenticated Firebase workspace and Capital.com DEMO account-selection vertical slice implemented. Deployment and live broker acceptance remain pending. No LIVE execution is enabled.
 
 ## Product role
 
-The web application is the operator's control surface for Airbase OS. It must never imply that signing in grants broker access or trading authority. Authentication, account ownership, environment selection, entry authorization, and position-management authority are distinct controls.
+The web application is the operator control surface. It must distinguish identity, broker authentication, account selection, account authorization, entry authorization and position-management authority. Signing in or activating a broker account never implies permission to trade.
 
 ## Technology baseline
 
-- Next.js 16.5.3 (Active LTS), App Router, React 19.3.1 and TypeScript.
-- Firebase JavaScript SDK 13.5.1 modular API.
-- CSS custom properties and semantic React components; avoid coupling the product to a short-lived component framework.
-- Node.js 24.12+ baseline, matching the Firebase JS SDK 13.5.1 engine requirement.
-- Production builds must use supported LTS/security releases, exact dependency versions, and a committed package lock before deployment.
+- Next.js 16.5.3, React 19.3.1, TypeScript 5.9.
+- Firebase JavaScript SDK 13.5.1; Node.js 24.12+.
+- Python ASGI backend with Firebase Admin token verification.
+- Same-origin Next.js proxy to the API via server-only `AIRBASE_API_ORIGIN`.
+- Semantic CSS tokens and accessible React components.
 
-The selected framework and SDK versions reflect the current stable release line at implementation time. Next.js 16 is Active LTS and Firebase's modular SDK is the recommended API for new web apps. Reassess versions at each release train; do not auto-upgrade production dependencies without CI and security review.
+## Identity and broker connection
 
-## Authentication flow
-
-1. Browser loads public Firebase Web App configuration from NEXT_PUBLIC_FIREBASE_*.
+1. Browser loads public Firebase Web App configuration from `NEXT_PUBLIC_FIREBASE_*`.
 2. Firebase Auth signs in through Google or Email/Password.
-3. The client stores Firebase auth state in memory only (inMemoryPersistence); no ID token is persisted in localStorage or IndexedDB.
-4. The authenticated API client obtains a current ID token on demand and sends it as a Bearer token to the same-origin `/api/*` route. Next.js proxies the request server-side to `AIRBASE_API_ORIGIN`, which must use HTTPS outside local development.
-5. Backend Firebase Admin verification validates signature, issuer, audience, expiry and revocation.
-6. Airbase resolves exact server-side operator grants for account, environment and permission. Firebase custom claims are not trading authority.
+3. Client auth state is memory-only; reload requires sign-in again.
+4. The client obtains a fresh Firebase ID token on demand and sends it to a same-origin `/api/*` path. Next.js proxies server-side to `AIRBASE_API_ORIGIN`; hosted origins must use HTTPS.
+5. Backend Firebase Admin verifies the token, project, expiry and revocation.
+6. The DEMO broker API is scoped by verified Firebase subject and stores the Capital.com provider/session only in process memory.
+7. Operator enters Capital.com DEMO credentials in the workspace. Credentials and CST/X-SECURITY-TOKEN never return to the browser.
+8. Backend authenticates and lists all accounts. Broker's initial active account is informational only.
+9. Operator explicitly selects an ENABLED account. Backend calls the account-switch endpoint and then reads the active broker session back.
+10. UI reports success only when the exact selected account ID is independently confirmed.
 
-The initial memory-only approach deliberately requires a fresh sign-in after a page reload. The first backend integration exposes `GET /api/v1/identity/me`, independently verifies the Firebase token and returns minimal identity metadata. The endpoint explicitly returns `authorization: not_evaluated`; no account grant is inferred. A later persistent session design must use Firebase Admin session cookies, HttpOnly, Secure, SameSite policy, CSRF tokens/origin checks, session revocation, rotation, and explicit logout invalidation. That design requires a dedicated ADR and integration tests before adoption.
+## Account-selection API
 
-## UI/UX rules for the 2027 product target
+| Method | Path | Function |
+|---|---|---|
+| POST | `/api/v1/broker/capital/DEMO/connect` | Authenticate and discover accounts |
+| GET | `/api/v1/broker/capital/DEMO/accounts` | Refresh broker account list/state |
+| PUT | `/api/v1/broker/capital/DEMO/account` | Explicitly activate and verify an account |
+| POST | `/api/v1/broker/capital/DEMO/disconnect` | Clear the current subject's in-memory connection |
 
-### Operational truth is always visible
+All routes require a Firebase bearer token. Responses are no-store. No account ID is preconfigured. No order-submission method is exposed.
 
-- Explicitly distinguish OFFLINE, STARTING, READY, MANAGE ONLY, DEGRADED and active execution states when the backend reports them.
-- Distinguish DEMO from LIVE with persistent environment labels and account identity.
-- READY is not TRADING. Authentication is not authorization.
-- Entry-authorization expiry must never be represented as position-management expiry.
-- Unknown/stale/unavailable data must be labeled as such; never substitute zeros or invented metrics.
+## Security and reliability constraints
 
-### Risk-first information hierarchy
+- Fixed Capital.com DEMO host; no client-supplied base URL and no LIVE fallback.
+- Account activation requires an account from the current broker list and ENABLED status.
+- Failed or ambiguous account switches are not blindly retried. A new authenticated read of broker state is required.
+- Broker credentials and session tokens are process-local and volatile. API must run with exactly one worker and one instance.
+- Restart, redeploy, free-tier sleep or 15-minute idle expiry requires re-authentication.
+- This is not a durable credential vault or multi-tenant production service. KMS-backed encryption, distributed session fencing/locks, revocation and audit controls are production prerequisites.
+- `CAP_ALLOW_TRADING=false`; account selection is not OMS/risk authorization.
 
-When real API data becomes available, prioritize:
-1. account identity and environment;
-2. broker connectivity and reconciliation freshness;
-3. kill switch / trading halt / system lifecycle;
-4. exposure, drawdown, daily loss and risk headroom;
-5. open positions and protective-order status;
-6. orders, fills, strategy health and market data;
-7. research and analytics.
+## Risk-first UI hierarchy
 
-Critical states must not rely on color alone. Pair color with labels, icons and explanatory text.
+When data becomes available, prioritize:
+1. Environment and broker account identity.
+2. Broker connectivity and reconciliation freshness.
+3. Kill switch, trading halt and lifecycle state.
+4. Exposure, drawdown, daily loss and risk headroom.
+5. Open positions and protective-order status.
+6. Orders, fills, strategy health and market data.
+7. Research and analytics.
 
-### Visual system
+Never invent balances, positions, prices or performance. Unknown, stale and unavailable data must be labeled explicitly.
 
-- Dark workstation theme first, with a future light theme through semantic design tokens.
-- Neutral graphite surfaces, restrained teal for healthy/interactive states, amber for warnings, red for critical states.
-- Tabular numerals for monetary/risk values; monospace only for identifiers, timestamps and telemetry.
-- Dense but legible layouts, consistent spacing, clear grouping and responsive information density.
-- System font stacks in the foundation to avoid third-party font requests and prevent an external font service from becoming a runtime dependency.
-- Motion is purposeful, brief and disabled/reduced under prefers-reduced-motion.
-
-### Accessibility and interaction
+## Accessibility and interaction
 
 - Target WCAG 2.2 AA.
-- Semantic landmarks, keyboard navigation, visible focus, accessible names, form labels and live error announcements.
-- Touch targets and responsive navigation appropriate for mobile.
-- Destructive or high-impact actions require explicit confirmation, scope display and a clear result.
-- Never hide broker/account environment or risk state behind hover-only controls.
+- Semantic landmarks, keyboard navigation, visible focus, accessible labels and live error announcements.
+- Touch-friendly responsive layout and reduced-motion support.
+- High-impact actions require explicit confirmation and clear scope/result.
+- Environment and risk state must never rely on color alone.
 
-### Data integrity and failure states
+## Deployment
 
-Every data panel must support loading, empty, stale, disconnected, unauthorized, rejected and degraded states. API errors must be observable and traceable without logging tokens, credentials or personal account data. The frontend must not make execution decisions or calculate authoritative risk limits.
+The repository's `render.yaml` describes a supervised free-tier DEMO deployment with one Python API service and one Next.js web service. Free-tier sleep/cold starts are expected and make it unsuitable for unattended execution. Firebase Admin service-account credentials must be installed as a protected runtime secret file; they must never enter the web build or source.
 
-## Current implementation scope
-
-- Firebase Google and Email/Password sign-in.
-- Account creation and sign-out.
-- Memory-only auth persistence.
-- Typed same-origin API request boundary using Firebase ID tokens.\n- Backend ASGI composition root and `GET /api/v1/identity/me` token-verification endpoint.
-- Responsive identity and operations workspace shell.
-- Explicit API/broker/risk unavailable states; no fake balances, positions or performance.
-- Web CI type-check and production build.
+See [API deployment and DEMO acceptance](API_DEPLOYMENT.md).
 
 ## Explicitly not implemented
 
-- Protected account route composition and route-policy injection; the identity endpoint is available, but account data routes are not yet implemented.
-- /api/v1 account discovery and read models.
-- Firebase session-cookie endpoints.
-- Capital.com credential onboarding or broker connection.
-- DEMO/LIVE account selection, live-entry authorization or position-management grants.
-- OMS, order submission, close/modify actions, or trading controls.
-- Real-time market/account streaming.
+- LIVE broker authentication or LIVE account selection.
+- Order submission, amendment, cancellation or position closing through this workspace.
+- Strategy/AI execution or autonomous risk decisions.
+- Durable KMS-backed broker credential/session vault or multi-replica support.
+- Production-grade operator grants, full audit UI, persistent server-managed browser sessions or production SLA.
+- Production financial/regulatory compliance sign-off.
 
-The workspace is a UI foundation, not an operational trading console. Execution controls must not be added until the backend contracts, authorization, audit and risk gates are implemented and tested.
-
-## Release gates
-
-- Commit a generated npm lockfile and use npm ci.
-- Run web CI against the exact PR head.
-- Verify Google and Email/Password sign-in against the provisioned Firebase development project.
-- Test popup cancellation, disabled users, unauthorized domains, provider-disabled errors and account recovery.
-- Implement and test server-side session or short-lived bearer lifecycle.
-- Deploy the ASGI identity service with Firebase Admin Application Default Credentials and `AIRBASE_FIREBASE_PROJECT_ID`.\n- Configure the deployed Next.js server's `AIRBASE_API_ORIGIN` and prove the same-origin proxy.\n- Compose protected account routes with the DB-backed grant authorizer and server-owned route-policy resolver.
-- Add visual regression, accessibility and browser end-to-end tests.
-- Keep all broker execution disabled until independent risk and broker acceptance gates pass.
+These are separate engineering and acceptance milestones, not implied by the DEMO account-selection UI.
