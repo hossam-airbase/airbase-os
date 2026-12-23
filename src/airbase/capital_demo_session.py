@@ -172,6 +172,11 @@ class CapitalDemoSessionProvider:
                          or active_response.payload.get("currentAccountId"))
             if not isinstance(active_id, str) or not active_id:
                 raise CapitalAPIError("CAPITAL_DEMO_ACTIVE_ACCOUNT_ID_MISSING")
+            # Until broker account-switch semantics are verified and explicitly
+            # implemented, a configured account must already be the active one.
+            # Never imply that selecting an ID silently changes broker context.
+            if self.expected_account_id and active_id != self.expected_account_id:
+                raise CapitalAPIError("CAPITAL_DEMO_ACTIVE_ACCOUNT_MISMATCH")
             response = self.transport.request("GET", "/api/v1/accounts", headers)
             if response.status_code != 200:
                 raise CapitalAPIError("CAPITAL_DEMO_ACCOUNT_DISCOVERY_FAILED")
