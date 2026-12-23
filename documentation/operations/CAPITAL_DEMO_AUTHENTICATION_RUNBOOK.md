@@ -1,26 +1,28 @@
-# Capital.com DEMO Authentication Runbook
+# Capital.com DEMO Authentication and Account Selection Runbook
 
 ## Scope
-This runbook covers account authentication and discovery only. It does not authorize order submission or LIVE trading.
+This runbook authenticates to Capital.com DEMO and discovers available accounts. The acceptance script does not switch accounts and does not submit orders. Account activation is a separate authenticated user action in the Airbase application.
 
-## Required protected configuration
-GitHub → repository → Settings → Environments → `capital-demo-acceptance`:
-- Add `CAP_API_KEY` as an environment secret.
-- Add `CAP_API_PASSWORD` as an environment secret (the custom API password generated for API access, not an assumed website password).
-- Add `CAP_IDENTIFIER` as an environment secret.
-`CAP_ACCOUNT_ID` is optional for the first run. After reviewing the account list returned by Capital.com, set it as a protected environment variable to identify the exact DEMO account to validate.
+## Protected configuration
+GitHub → Settings → Environments → `capital-demo-acceptance`:
+- Secret `CAP_API_KEY`
+- Secret `CAP_API_PASSWORD`
+- Secret `CAP_IDENTIFIER`
 
-Do not paste values into issues, pull requests, chat, source files, CI output or screenshots. Do not store CST or X-SECURITY-TOKEN; the provider obtains these at runtime.
+Do not configure `CAP_ACCOUNT_ID`. It is not a deployment secret or operator setting; the account ID comes from the broker's authenticated account list and is selected by the user in the application.
 
-## Safe acceptance sequence
-1. Confirm the API key belongs to a DEMO account.
-2. Run the authentication-only workflow after it is reviewed and protected by environment approval. Leave `CAP_ACCOUNT_ID` unset for this discovery pass.
-3. Review the primary/sub-account list from `GET /api/v1/accounts`, including account IDs, account types, status and currency. The active account is identified independently by authenticated `GET /api/v1/session`.
-4. Select the intended DEMO CFD account explicitly and set its ID in `CAP_ACCOUNT_ID`; do not assume the primary account is the desired account.
-5. Rerun the workflow. It must validate the selected ID against exactly one ENABLED CFD account before marking selection accepted.
-6. Record only non-sensitive evidence: timestamp, environment=DEMO, account type, enabled status and currency.
-7. Confirm that session headers are withheld until account selection and verification succeed, and that the provider re-authenticates and re-verifies after its conservative idle expiry threshold.
-8. Leave `CAP_ALLOW_TRADING=false`. Authentication success is not execution authorization.
+Never paste credential values into chat, issues, pull requests, source files, CI output or screenshots. CST and X-SECURITY-TOKEN are ephemeral runtime tokens and must not be persisted as static secrets.
+
+## Acceptance sequence
+1. Confirm the API key is for DEMO.
+2. Run the protected authentication workflow.
+3. Confirm the workflow authenticates and returns the broker-reported account list.
+4. Review the active account ID as informational state only.
+5. In the future Airbase account selector, present the returned accounts and require an explicit user selection.
+6. Backend must send documented `PUT /api/v1/session` with the selected `accountId`.
+7. Backend must verify the result using authenticated `GET /api/v1/session`.
+8. Only then may account-scoped headers be supplied to account operations.
+9. Keep `CAP_ALLOW_TRADING=false` throughout authentication and account-selection acceptance.
 
 ## Stop conditions
-Stop if the account ID differs, the account is not CFD/ENABLED, response headers are missing, session errors occur, or any secret appears in logs. Do not retry order mutations after ambiguous outcomes.
+Stop if authentication fails, response tokens are missing, account data is malformed or duplicated, the selected ID is not in the latest account list, the broker rejects the switch, or read-back does not match the user's selection. Never treat an ambiguous switch as successful. Do not retry an order mutation after an ambiguous outcome.
