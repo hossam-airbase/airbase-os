@@ -80,7 +80,7 @@ PR #3 contains substantial controls:
 - broker-truth reconciliation that rejects stale, scope-mismatched or incomplete snapshots.
 
 Explicitly documented outstanding gates:
-- PostgreSQL concurrency acceptance for reservation/dispatch locking and settlement transitions;
+- PostgreSQL tests now cover concurrent account reservations, protective-dispatch fencing, durable kill-switch reads, safety-audit immutability, and restart/replay. The test suite is wired into the successful Python CI run. Additional settlement-transition concurrency and broader fault-injection/load acceptance remain open;
 - authenticated production identity-provider integration and strong revocation checks;
 - broker-authoritative fill/terminal-order orchestration into reservation settlement;
 - complete broker snapshot and account-currency fill notional contract;
@@ -88,7 +88,7 @@ Explicitly documented outstanding gates:
 - operational alerting, shutdown/watchdog and recovery drills;
 - instrument-specific, correlation-aware portfolio and margin constraints.
 
-**Audit disposition:** risk implementation exists and CI is green; production risk acceptance is **not passed**. SQLite tests do not prove PostgreSQL concurrency. The Capital.com adapter currently reports incomplete orders/fills, so it must not be used to settle reservations.
+**Audit disposition:** risk implementation exists and the configured PostgreSQL integration suite passes on the audited PR #3 head. The suite includes concurrent reservation-limit and protective-dispatch-fence tests; this is meaningful concurrency evidence, not a substitute for broader production load/fault-injection acceptance. The Capital.com adapter currently reports incomplete orders/fills, so it must not be used to settle reservations.
 
 ## 6. Identity, web and API audit
 
