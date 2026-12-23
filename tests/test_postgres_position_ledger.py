@@ -171,5 +171,71 @@ class PostgreSQLPositionLedgerTests(unittest.TestCase):
         self.assertEqual(position.version, 1)
 
 
+    def test_postgres_settlement_recovers_across_ledger_and_settlement_crash_boundaries(self):
+        """A restart between independent commits converges without double effects."""
+        from airbase.safety import DurableRiskStore, reservations
+        from airbase.reservation_settlement import FillBackedReservationSettlement, settlements
+        from airbase.position_ledger import AccountExposureReconciler, FillInput
+        from sqlalchemy import select
+
+        store = DurableRiskStore(self.orders.engine)
+        settlement = FillBackedReservationSettlement(self.orders.engine)
+        order_id, key = str(uuid4()), str(uuid4())
+        reservation_id = store.reserve_exposure(
+            self.account, "DEMO", "EURUSD", key, Decimal("100"), Decimal("200"))
+        self.assertTrue(store.associate_order(reservation_id, order_id))
+        self.assertEqual(store.authorize_dispatch({
+            "account_id": self.account, "environment": "DEMO",
+            "idempotency_key": key, "order_id": order_id,
+        }), "AUTHORIZED")
+        fill = FillInput(
+            account_id=self.account, environment="DEMO", instrument="EURUSD",
+            broker_fill_id=f"F-CRASH-{uuid4()}", direction="BUY",
+            quantity=Decimal("0.5"), price=Decimal("1.2"), order_id=order_id)
+
+        # Crash A: ledger commit succeeds; settlement commit has not happened.
+        self.assertTrue(self.ledger.record_fill(fill))
+        self.orders.close()
+        from airbase.database import OrderRepository
+        from airbase.position_ledger import PositionLedgerRepository
+        self.orders = OrderRepository(POSTGRES_URL)
+        self.ledger = PositionLedgerRepository(self.orders.engine)
+        store = DurableRiskStore(self.orders.engine)
+        settlement = FillBackedReservationSettlement(self.orders.engine)
+        position = self.ledger.get_position(self.account, "DEMO", "EURUSD", Decimal("1.2"))
+        self.assertEqual((position.net_quantity, position.version), (Decimal("0.5"), 1))
+        self.assertFalse(self.ledger.record_fill(fill))
+        self.assertTrue(settlement.record_fill(
+            self.account, "DEMO", order_id, fill.broker_fill_id, Decimal("0.6")))
+
+        # Crash B: settlement commit succeeds; terminal/reconcile processing waits.
+        self.orders.close()
+        self.orders = OrderRepository(POSTGRES_URL)
+        self.ledger = PositionLedgerRepository(self.orders.engine)
+        settlement = FillBackedReservationSettlement(self.orders.engine)
+        self.assertFalse(settlement.record_fill(
+            self.account, "DEMO", order_id, fill.broker_fill_id, Decimal("0.6")))
+        with self.orders.engine.connect() as conn:
+            hold = conn.execute(select(reservations).where(
+                reservations.c.reservation_id == reservation_id)).mappings().one()
+            self.assertEqual(hold["status"], "PARTIALLY_FILLED")
+            self.assertEqual(conn.execute(select(settlements).where(
+                settlements.c.order_id == order_id)).scalar_one_or_none() is not None, True)
+
+        self.assertTrue(settlement.mark_order_terminal(order_id))
+        matched = AccountExposureReconciler(self.ledger).reconcile(
+            self.account, "DEMO", [{"instrument": "EURUSD", "net_quantity": "0.5"}])
+        self.assertEqual(matched.status, "MATCHED")
+        self.assertTrue(settlement.confirm_position_reconciled(order_id, matched.run_id))
+        with self.orders.engine.connect() as conn:
+            final_hold = conn.execute(select(reservations).where(
+                reservations.c.reservation_id == reservation_id)).mappings().one()
+            self.assertEqual(final_hold["status"], "CONSUMED")
+            self.assertEqual(conn.execute(select(settlements).where(
+                settlements.c.order_id == order_id)).scalar_one_or_none() is not None, True)
+
+
+
+
 if __name__ == "__main__":
     unittest.main()
