@@ -90,6 +90,7 @@ class CapitalDemoExecutionAdapter:
 
     def __init__(self, transport: CapitalDemoExecutionTransport, cst: str,
                  security_token: str, expected_account_id: str, *,
+                 instrument_rules: dict[str, dict] | None = None,
                  enabled: bool = False):
         if not all((cst, security_token, expected_account_id)):
             raise ValueError("Capital DEMO session and account scope are required")
@@ -98,6 +99,7 @@ class CapitalDemoExecutionAdapter:
         self.transport = transport
         self.headers = {"CST": cst, "X-SECURITY-TOKEN": security_token}
         self.expected_account_id = expected_account_id
+        self.instrument_rules = dict(instrument_rules or {})
         self.enabled = enabled
 
     def _require_enabled(self, account_id: str, environment: str) -> None:
@@ -139,7 +141,17 @@ class CapitalDemoExecutionAdapter:
         if direction not in {"BUY", "SELL"}:
             raise ValueError("direction must be BUY or SELL")
         self._verify_account_scope()
+        rules = self.instrument_rules.get(epic)
+        if not isinstance(rules, dict):
+            raise PermissionError("CAPITAL_DEMO_INSTRUMENT_NOT_ALLOWLISTED")
         size = self._positive_decimal(order.get("size"), "size")
+        minimum = self._positive_decimal(rules.get("min_size"), "instrument min_size")
+        maximum = self._positive_decimal(rules.get("max_size"), "instrument max_size")
+        step = self._positive_decimal(rules.get("size_step"), "instrument size_step")
+        if minimum > maximum or size < minimum or size > maximum:
+            raise ValueError("size is outside the verified instrument bounds")
+        if (size - minimum) % step != 0:
+            raise ValueError("size does not match the verified instrument step")
         broker_size = float(size)
         if Decimal(str(broker_size)) != size:
             raise ValueError("size exceeds safe JSON numeric precision")
