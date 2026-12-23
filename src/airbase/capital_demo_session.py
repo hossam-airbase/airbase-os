@@ -191,7 +191,21 @@ class CapitalDemoSessionProvider:
                 raise CapitalAPIError("CAPITAL_DEMO_ACCOUNT_LIST_INVALID")
             if active_id not in {a.account_id for a in accounts}:
                 raise CapitalAPIError("CAPITAL_DEMO_ACTIVE_ACCOUNT_NOT_LISTED")
-            self._account = None
+            # Preserve explicit Airbase selection only while the broker still
+            # reports that exact account as active and enabled. A broker-side
+            # account change invalidates the local selection capability.
+            selected = self._account
+            still_selected = (
+                selected is not None
+                and selected.account_id == active_id
+                and any(
+                    account.account_id == selected.account_id
+                    and account.status == "ENABLED"
+                    for account in accounts
+                )
+            )
+            if not still_selected:
+                self._account = None
             self._session = CapitalDemoSession(
                 session.cst, session.security_token, active_id,
                 session.created_at, self.clock(),

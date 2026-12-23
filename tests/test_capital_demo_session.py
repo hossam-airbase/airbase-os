@@ -130,6 +130,25 @@ class CapitalDemoSessionProviderTests(unittest.TestCase):
         self.assertEqual(transport.calls[3][3], {"accountId": "DEMO-1"})
         self.assertEqual(provider.session_headers()["CST"], "cst-secret")
 
+    def test_discovery_refresh_preserves_selection_only_when_broker_active_id_matches(self):
+        two_accounts = CapitalDemoHTTPResponse(200, {}, {"accounts": [
+            {"accountId": "DEMO-1", "accountType": "CFD", "status": "ENABLED", "currency": "USD"},
+            {"accountId": "DEMO-2", "accountType": "CFD", "status": "ENABLED", "currency": "EUR"},
+        ]})
+        transport = FakeTransport([
+            auth_response(), active_session_response(), two_accounts,
+            CapitalDemoHTTPResponse(200, {}, {}),
+            active_session_response(account="DEMO-1"),
+            active_session_response(account="DEMO-1"), two_accounts,
+            active_session_response(account="DEMO-2"), two_accounts,
+        ])
+        provider = self.provider(transport)
+        selected = provider.activate_account("DEMO-1")
+        provider.discover_accounts()
+        self.assertEqual(provider.verified_account, selected)
+        provider.discover_accounts()
+        self.assertIsNone(provider.verified_account)
+
     def test_rejects_active_account_not_present_in_discovered_accounts(self):
         response = CapitalDemoHTTPResponse(200, {}, {"accounts": [{
             "accountId": "OTHER", "accountType": "CFD",
