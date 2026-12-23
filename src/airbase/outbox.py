@@ -157,7 +157,10 @@ class OutboxWorker:
                 ):
                     current_order = self.repository.get_order(event["aggregate_id"])
                     if current_order is not None:
-                        self.lifecycle_journal.ensure_initialized(current_order, source="DISPATCH")
+                        self.lifecycle_journal.record_projection_transition(
+                            current_order, source="DISPATCH",
+                            event_type="BROKER_SUBMISSION_ACKNOWLEDGED",
+                        )
                     acknowledged += 1
                 else:
                     stale += 1
