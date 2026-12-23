@@ -14,7 +14,7 @@ class FakeTransport:
 
     def request(self, method, path, headers, payload=None):
         self.calls.append((method, path, dict(headers), payload))
-        if self.error is not None:
+        if self.error is not None and method == "POST":
             raise self.error
         if not self.responses:
             raise AssertionError("Unexpected transport call")
