@@ -63,5 +63,99 @@ class OMSLifecycleIntegrationTests(unittest.TestCase):
         self.assertEqual(events[-1]["to_status"], "ACCEPTED")
         self.assertEqual(events[-1]["source"], "DISPATCH")
 
+
+    def test_outbox_ack_projection_and_journal_are_one_transaction(self):
+        result = self.oms.submit(self.intent)
+        claimed = self.repository.claim_outbox(limit=1, lease_seconds=30)[0]
+        from airbase import database
+        with patch.object(database, "_journal_order_transition",
+                          side_effect=RuntimeError("injected journal failure")):
+            with self.assertRaisesRegex(RuntimeError, "injected journal failure"):
+                self.repository.complete_outbox(
+                    claimed["event_id"], claimed["lock_token"], result.order_id,
+                    "ACCEPTED", "broker-order-atomic",
+                )
+        order = self.repository.get_order(result.order_id)
+        pending = self.repository.pending_outbox()
+        self.assertEqual(order["status"], "SUBMISSION_PENDING")
+        self.assertEqual(len(pending), 1)
+        self.assertEqual(len(self.journal.events(result.order_id)), 1)
+
+        self.assertTrue(self.repository.complete_outbox(
+            claimed["event_id"], claimed["lock_token"], result.order_id,
+            "ACCEPTED", "broker-order-atomic",
+        ))
+        order = self.repository.get_order(result.order_id)
+        events = self.journal.events(result.order_id)
+        self.assertEqual(order["status"], "ACCEPTED")
+        self.assertEqual(order["broker_order_id"], "broker-order-atomic")
+        self.assertEqual([event["aggregate_version"] for event in events], [1, 2])
+        self.assertEqual(events[-1]["source"], "DISPATCH")
+
+    def test_broker_rejection_cancel_and_fill_transitions_are_journaled(self):
+        rejected, _ = self.repository.create_or_get(self.intent, "SUBMISSION_PENDING")
+        self.assertTrue(self.repository.apply_broker_order_transition(
+            rejected["order_id"], "REJECTED_BROKER", "BROKER_ORDER_REJECTED",
+            payload={"reason_code": "MARKET_CLOSED"},
+        ))
+        rejected_events = self.journal.events(rejected["order_id"])
+        self.assertEqual([event["to_status"] for event in rejected_events],
+                         ["SUBMISSION_PENDING", "REJECTED_BROKER"])
+
+        cancel_intent = TradeIntent(
+            account_id="OMS-JOURNAL-CANCEL", environment=Environment.DEMO,
+            instrument="EURUSD", direction=Direction.BUY,
+            quantity=Decimal("0.1"), idempotency_key=uuid4(),
+        )
+        cancelled, _ = self.repository.create_or_get(cancel_intent, "SUBMISSION_PENDING")
+        self.repository.apply_broker_order_transition(
+            cancelled["order_id"], "ACCEPTED", "BROKER_ORDER_ACCEPTED",
+            broker_order_id="broker-cancel-1",
+        )
+        self.repository.apply_broker_order_transition(
+            cancelled["order_id"], "CANCEL_PENDING", "BROKER_CANCEL_REQUESTED",
+        )
+        self.repository.apply_broker_order_transition(
+            cancelled["order_id"], "CANCELLED", "BROKER_ORDER_CANCELLED",
+        )
+        cancel_events = self.journal.events(cancelled["order_id"])
+        self.assertEqual([event["to_status"] for event in cancel_events],
+                         ["SUBMISSION_PENDING", "ACCEPTED", "CANCEL_PENDING", "CANCELLED"])
+
+        fill_intent = TradeIntent(
+            account_id="OMS-JOURNAL-FILL", environment=Environment.DEMO,
+            instrument="EURUSD", direction=Direction.BUY,
+            quantity=Decimal("0.1"), idempotency_key=uuid4(),
+        )
+        filled, _ = self.repository.create_or_get(fill_intent, "SUBMISSION_PENDING")
+        self.repository.apply_broker_order_transition(
+            filled["order_id"], "ACCEPTED", "BROKER_ORDER_ACCEPTED",
+        )
+        self.repository.apply_broker_order_transition(
+            filled["order_id"], "PARTIALLY_FILLED", "BROKER_PARTIAL_FILL",
+            payload={"fill_reference": "fill-1", "filled_quantity": "0.04"},
+        )
+        self.repository.apply_broker_order_transition(
+            filled["order_id"], "FILLED", "BROKER_ORDER_FILLED",
+            payload={"fill_reference": "fill-2", "filled_quantity": "0.06"},
+        )
+        fill_events = self.journal.events(filled["order_id"])
+        self.assertEqual([event["to_status"] for event in fill_events],
+                         ["SUBMISSION_PENDING", "ACCEPTED", "PARTIALLY_FILLED", "FILLED"])
+        self.assertEqual(self.repository.get_order(filled["order_id"])["status"], "FILLED")
+
+    def test_retry_exhaustion_records_unknown_without_releasing_state(self):
+        result = self.oms.submit(self.intent)
+        claimed = self.repository.claim_outbox(limit=1, lease_seconds=30)[0]
+        updated, dead = self.repository.retry_outbox(
+            claimed["event_id"], claimed["lock_token"], result.order_id,
+            1, "simulated ambiguous transport", max_attempts=1,
+        )
+        self.assertTrue(updated)
+        self.assertTrue(dead)
+        events = self.journal.events(result.order_id)
+        self.assertEqual(events[-1]["to_status"], "SUBMISSION_UNKNOWN")
+        self.assertEqual(events[-1]["source"], "OUTBOX")
+
 if __name__ == "__main__":
     unittest.main()
