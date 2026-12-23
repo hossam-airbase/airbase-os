@@ -86,6 +86,36 @@ class CapitalDemoSessionProviderTests(unittest.TestCase):
             "CST": "cst-secret", "X-SECURITY-TOKEN": "security-secret",
         })
 
+    def test_discovers_primary_and_sub_accounts_without_preselection(self):
+        response = CapitalDemoHTTPResponse(200, {}, {"accounts": [
+            {"accountId": "DEMO-1", "accountType": "CFD",
+             "status": "ENABLED", "currency": "USD"},
+            {"accountId": "DEMO-2", "accountType": "CFD",
+             "status": "ENABLED", "currency": "EUR"},
+            {"accountId": "DEMO-3", "accountType": "SPREADBET",
+             "status": "ENABLED", "currency": "GBP"},
+        ]})
+        transport = FakeTransport([auth_response(), active_session_response(), response])
+        provider = CapitalDemoSessionProvider(
+            CapitalDemoCredentials("api-key", "operator@example.test", "api-password"),
+            None, transport,
+        )
+        accounts = provider.discover_accounts()
+        self.assertEqual([a.account_id for a in accounts],
+                         ["DEMO-1", "DEMO-2", "DEMO-3"])
+        self.assertEqual(provider.active_account_id, "DEMO-1")
+        self.assertIsNone(provider.verified_account)
+
+    def test_account_selection_requires_explicit_configured_id(self):
+        transport = FakeTransport([auth_response(), active_session_response(), accounts_response()])
+        provider = CapitalDemoSessionProvider(
+            CapitalDemoCredentials("api-key", "operator@example.test", "api-password"),
+            None, transport,
+        )
+        provider.discover_accounts()
+        with self.assertRaisesRegex(CapitalAPIError, "ACCOUNT_SELECTION_REQUIRED"):
+            provider.discover_account()
+
     def test_rejects_active_account_mismatch_during_discovery(self):
         transport = FakeTransport([
             auth_response(), active_session_response(account="OTHER")
