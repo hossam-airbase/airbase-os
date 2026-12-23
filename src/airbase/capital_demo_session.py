@@ -109,11 +109,13 @@ class CapitalDemoSessionProvider:
     SESSION_IDLE_LIMIT = timedelta(minutes=9)
 
     def __init__(self, credentials: CapitalDemoCredentials,
-                 expected_account_id: str,
-                 transport: CapitalDemoSessionTransport,
+                 expected_account_id: str | None = None,
+                 transport: CapitalDemoSessionTransport | None = None,
                  *, clock=None):
-        if not expected_account_id.strip():
-            raise ValueError("Expected Capital DEMO account ID is required")
+        if transport is None:
+            raise ValueError("Capital DEMO transport is required")
+        if expected_account_id is not None and not expected_account_id.strip():
+            raise ValueError("Expected Capital DEMO account ID cannot be blank")
         self.credentials = credentials
         self.expected_account_id = expected_account_id
         self.transport = transport
@@ -155,45 +157,64 @@ class CapitalDemoSessionProvider:
             self._account = None
             return self._session
 
-    def discover_account(self) -> CapitalDemoAccount:
+    def discover_accounts(self) -> tuple[CapitalDemoAccount, ...]:
+        """Return broker-reported accounts after verifying active session.
+
+        Discovery does not switch accounts or place orders.
+        """
         with self._lock:
             session = self.authenticate()
             headers = {"CST": session.cst, "X-SECURITY-TOKEN": session.security_token}
-            active_response = self.transport.request(
-                "GET", "/api/v1/session", headers,
-            )
+            active_response = self.transport.request("GET", "/api/v1/session", headers)
             if active_response.status_code != 200:
                 raise CapitalAPIError("CAPITAL_DEMO_ACTIVE_SESSION_CHECK_FAILED")
             active_id = (active_response.payload.get("accountId")
                          or active_response.payload.get("currentAccountId"))
-            if active_id != self.expected_account_id:
-                raise CapitalAPIError("CAPITAL_DEMO_ACTIVE_ACCOUNT_MISMATCH")
-            response = self.transport.request(
-                "GET", "/api/v1/accounts", headers,
-            )
+            if not isinstance(active_id, str) or not active_id:
+                raise CapitalAPIError("CAPITAL_DEMO_ACTIVE_ACCOUNT_ID_MISSING")
+            response = self.transport.request("GET", "/api/v1/accounts", headers)
             if response.status_code != 200:
                 raise CapitalAPIError("CAPITAL_DEMO_ACCOUNT_DISCOVERY_FAILED")
-            accounts = response.payload.get("accounts")
-            if not isinstance(accounts, list):
+            raw_accounts = response.payload.get("accounts")
+            if not isinstance(raw_accounts, list):
                 raise CapitalAPIError("CAPITAL_DEMO_ACCOUNTS_SCHEMA_INVALID")
-            matches = [item for item in accounts
-                       if isinstance(item, dict)
-                       and item.get("accountId") == self.expected_account_id]
-            if len(matches) != 1:
-                raise CapitalAPIError("CAPITAL_DEMO_ACCOUNT_NOT_UNIQUE")
-            item = matches[0]
-            if item.get("status") != "ENABLED" or item.get("accountType") != "CFD":
-                raise CapitalAPIError("CAPITAL_DEMO_ACCOUNT_NOT_ENABLED_CFD")
-            account = CapitalDemoAccount(
-                item["accountId"], item["accountType"], item["status"],
-                item.get("currency"),
-            )
-            self._account = account
-            now = self.clock()
+            accounts = []
+            for item in raw_accounts:
+                if not isinstance(item, dict):
+                    raise CapitalAPIError("CAPITAL_DEMO_ACCOUNTS_SCHEMA_INVALID")
+                account_id, account_type, status = (
+                    item.get("accountId"), item.get("accountType"), item.get("status")
+                )
+                if not all(isinstance(value, str) and value for value in
+                           (account_id, account_type, status)):
+                    raise CapitalAPIError("CAPITAL_DEMO_ACCOUNTS_SCHEMA_INVALID")
+                accounts.append(CapitalDemoAccount(
+                    account_id, account_type, status, item.get("currency"),
+                ))
+            if not accounts or len({a.account_id for a in accounts}) != len(accounts):
+                raise CapitalAPIError("CAPITAL_DEMO_ACCOUNT_LIST_INVALID")
+            if active_id not in {a.account_id for a in accounts}:
+                raise CapitalAPIError("CAPITAL_DEMO_ACTIVE_ACCOUNT_NOT_LISTED")
+            self._account = None
             self._session = CapitalDemoSession(
                 session.cst, session.security_token, active_id,
-                session.created_at, now,
+                session.created_at, self.clock(),
             )
+            return tuple(accounts)
+
+    def discover_account(self) -> CapitalDemoAccount:
+        """Verify one explicitly selected account; never choose implicitly."""
+        with self._lock:
+            if not self.expected_account_id:
+                raise CapitalAPIError("CAPITAL_DEMO_ACCOUNT_SELECTION_REQUIRED")
+            accounts = self.discover_accounts()
+            matches = [a for a in accounts if a.account_id == self.expected_account_id]
+            if len(matches) != 1:
+                raise CapitalAPIError("CAPITAL_DEMO_ACCOUNT_NOT_UNIQUE")
+            account = matches[0]
+            if account.status != "ENABLED" or account.account_type != "CFD":
+                raise CapitalAPIError("CAPITAL_DEMO_ACCOUNT_NOT_ENABLED_CFD")
+            self._account = account
             return account
 
     def session_headers(self) -> dict[str, str]:
