@@ -112,6 +112,10 @@ class OMSLifecycleIntegrationTests(unittest.TestCase):
             cancelled["order_id"], "ACCEPTED", "BROKER_ORDER_ACCEPTED",
             broker_order_id="broker-cancel-1",
         )
+        self.assertEqual(
+            self.repository.get_order(cancelled["order_id"])["broker_order_id"],
+            "broker-cancel-1",
+        )
         self.repository.apply_broker_order_transition(
             cancelled["order_id"], "CANCEL_PENDING", "BROKER_CANCEL_REQUESTED",
         )
