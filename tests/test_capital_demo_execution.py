@@ -24,7 +24,8 @@ class FakeTransport:
 def account_responses():
     return [
         {"accountId": "DEMO-ACCOUNT-1"},
-        {"accounts": [{"accountId": "DEMO-ACCOUNT-1", "status": "ENABLED"}]},
+        {"accounts": [{"accountId": "DEMO-ACCOUNT-1", "status": "ENABLED",
+                       "accountType": "CFD"}]},
     ]
 
 
@@ -104,6 +105,21 @@ class CapitalDemoExecutionAdapterTests(unittest.TestCase):
         ])
         adapter = self.make_adapter(transport)
         with self.assertRaisesRegex(PermissionError, "ACTIVE_ACCOUNT_UNVERIFIED"):
+            adapter.submit_market_position({
+                "account_id": "DEMO-ACCOUNT-1", "environment": "DEMO",
+                "epic": "EURUSD", "direction": "BUY", "size": "0.01",
+            })
+        self.assertEqual(len(transport.calls), 2)
+
+
+    def test_non_cfd_account_is_rejected_before_order_mutation(self):
+        transport = FakeTransport([
+            {"accountId": "DEMO-ACCOUNT-1"},
+            {"accounts": [{"accountId": "DEMO-ACCOUNT-1",
+                           "status": "ENABLED", "accountType": "SPREADBET"}]},
+        ])
+        adapter = self.make_adapter(transport)
+        with self.assertRaisesRegex(PermissionError, "ACCOUNT_NOT_ENABLED_CFD"):
             adapter.submit_market_position({
                 "account_id": "DEMO-ACCOUNT-1", "environment": "DEMO",
                 "epic": "EURUSD", "direction": "BUY", "size": "0.01",
