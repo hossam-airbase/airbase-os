@@ -43,6 +43,48 @@ orders = Table(
                      name="uq_orders_account_environment_idempotency"),
 )
 
+order_lifecycle_heads = Table(
+    "order_lifecycle_heads", metadata,
+    Column("order_id", Uuid(as_uuid=False), ForeignKey("orders.order_id"), primary_key=True),
+    Column("aggregate_version", Integer, nullable=False),
+    Column("status", String(40), nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+)
+
+order_lifecycle_events = Table(
+    "order_lifecycle_events", metadata,
+    Column("event_id", Uuid(as_uuid=False), primary_key=True),
+    Column("order_id", Uuid(as_uuid=False), ForeignKey("orders.order_id"), nullable=False),
+    Column("aggregate_version", Integer, nullable=False),
+    Column("event_type", String(96), nullable=False),
+    Column("from_status", String(40)),
+    Column("to_status", String(40), nullable=False),
+    Column("source", String(48), nullable=False),
+    Column("actor", String(128), nullable=False),
+    Column("correlation_id", String(128)),
+    Column("causation_id", String(128)),
+    Column("payload", json_type, nullable=False),
+    Column("occurred_at", DateTime(timezone=True), nullable=False),
+    UniqueConstraint("order_id", "aggregate_version", name="uq_order_lifecycle_order_version"),
+)
+
+def _insert_initial_order_lifecycle(conn, row: dict[str, Any], source: str = "OMS") -> None:
+    """Seed lifecycle head/event in the same transaction as order and outbox."""
+    now = row["created_at"]
+    conn.execute(insert(order_lifecycle_heads).values(
+        order_id=row["order_id"], aggregate_version=1,
+        status=row["status"], updated_at=now,
+    ))
+    conn.execute(insert(order_lifecycle_events).values(
+        event_id=str(uuid4()), order_id=row["order_id"], aggregate_version=1,
+        event_type="ORDER_PERSISTED", from_status=None, to_status=row["status"],
+        source=source, actor="airbase-oms", correlation_id=None, causation_id=None,
+        payload={"idempotency_key": str(row["idempotency_key"]),
+                 "account_id": str(row["account_id"]),
+                 "environment": str(row["environment"])},
+        occurred_at=now,
+    ))
+
 outbox = Table(
     "outbox_events", metadata,
     Column("event_id", Uuid(as_uuid=False), primary_key=True),
@@ -123,6 +165,7 @@ class OrderRepository:
                     created_at=now, published_at=None, attempts=0,
                     available_at=now, locked_until=None, lock_token=None,
                 ))
+                _insert_initial_order_lifecycle(conn, row, source="OMS")
             return row, True
         except IntegrityError:
             existing = self.get_by_key(
@@ -177,6 +220,7 @@ class OrderRepository:
                     created_at=now, published_at=None, attempts=0,
                     available_at=now, locked_until=None, lock_token=None,
                 ))
+                _insert_initial_order_lifecycle(conn, row, source="OMS_PROTECTIVE_EXIT")
             return row, True
         except IntegrityError:
             existing = self.get_by_key(payload["account_id"], payload["environment"],
