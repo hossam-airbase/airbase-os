@@ -108,11 +108,15 @@ def _journal_order_transition(conn, engine: Engine, order_id: str, to_status: st
             source=source, actor="airbase-order-repository", payload=payload or {},
             correlation_id=None, causation_id=None,
         )
-    values = {"updated_at": datetime.now(timezone.utc)}
     if broker_order_id is not None:
-        values["broker_order_id"] = broker_order_id
-    if current == to_status and len(values) > 1:
-        conn.execute(update(orders).where(orders.c.order_id == order_id).values(**values))
+        conn.execute(update(orders).where(
+            orders.c.order_id == order_id
+        ).values(broker_order_id=broker_order_id,
+                 updated_at=datetime.now(timezone.utc)))
+    elif current == to_status:
+        conn.execute(update(orders).where(
+            orders.c.order_id == order_id
+        ).values(updated_at=datetime.now(timezone.utc)))
     return current != to_status
 
 
