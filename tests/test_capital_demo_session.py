@@ -141,13 +141,19 @@ class CapitalDemoSessionProviderTests(unittest.TestCase):
         with self.assertRaisesRegex(CapitalAPIError, "ACTIVE_ACCOUNT_NOT_LISTED"):
             self.provider(transport).discover_accounts()
 
-    def test_rejects_non_cfd_or_disabled_account(self):
-        for response in (accounts_response("SPREADBET"), accounts_response(status="DISABLED")):
-            provider = self.provider(FakeTransport([
-                auth_response(), active_session_response(), response
-            ]))
-            with self.assertRaisesRegex(CapitalAPIError, "NOT_ENABLED_CFD"):
-                provider.discover_account()
+    def test_disabled_account_cannot_be_activated(self):
+        transport = FakeTransport([
+            auth_response(), active_session_response(), accounts_response(status="DISABLED")
+        ])
+        with self.assertRaisesRegex(CapitalAPIError, "ACCOUNT_NOT_ENABLED"):
+            self.provider(transport).activate_account("DEMO-1")
+
+    def test_unknown_account_cannot_be_activated(self):
+        transport = FakeTransport([
+            auth_response(), active_session_response(), accounts_response()
+        ])
+        with self.assertRaisesRegex(CapitalAPIError, "ACCOUNT_NOT_UNIQUE"):
+            self.provider(transport).activate_account("NOT-IN-DISCOVERY")
 
     def test_missing_session_headers_fail_closed(self):
         provider = self.provider(FakeTransport([auth_response(headers={})]))
