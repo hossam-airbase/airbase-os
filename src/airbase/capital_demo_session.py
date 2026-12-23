@@ -109,15 +109,11 @@ class CapitalDemoSessionProvider:
     SESSION_IDLE_LIMIT = timedelta(minutes=9)
 
     def __init__(self, credentials: CapitalDemoCredentials,
-                 expected_account_id: str | None = None,
                  transport: CapitalDemoSessionTransport | None = None,
                  *, clock=None):
         if transport is None:
             raise ValueError("Capital DEMO transport is required")
-        if expected_account_id is not None and not expected_account_id.strip():
-            raise ValueError("Expected Capital DEMO account ID cannot be blank")
         self.credentials = credentials
-        self.expected_account_id = expected_account_id
         self.transport = transport
         self.clock = clock or (lambda: datetime.now(timezone.utc))
         self._lock = RLock()
@@ -172,11 +168,6 @@ class CapitalDemoSessionProvider:
                          or active_response.payload.get("currentAccountId"))
             if not isinstance(active_id, str) or not active_id:
                 raise CapitalAPIError("CAPITAL_DEMO_ACTIVE_ACCOUNT_ID_MISSING")
-            # Until broker account-switch semantics are verified and explicitly
-            # implemented, a configured account must already be the active one.
-            # Never imply that selecting an ID silently changes broker context.
-            if self.expected_account_id and active_id != self.expected_account_id:
-                raise CapitalAPIError("CAPITAL_DEMO_ACTIVE_ACCOUNT_MISMATCH")
             response = self.transport.request("GET", "/api/v1/accounts", headers)
             if response.status_code != 200:
                 raise CapitalAPIError("CAPITAL_DEMO_ACCOUNT_DISCOVERY_FAILED")
@@ -207,27 +198,57 @@ class CapitalDemoSessionProvider:
             )
             return tuple(accounts)
 
-    def discover_account(self) -> CapitalDemoAccount:
-        """Verify one explicitly selected account; never choose implicitly."""
+    def activate_account(self, account_id: str) -> CapitalDemoAccount:
+        """Explicitly switch to a user-selected account and verify broker state.
+
+        Account IDs must come from the authenticated discovery result. The
+        broker's PUT /session operation performs the switch; a subsequent GET
+        /session must confirm the requested account before session headers are
+        made available to execution adapters.
+        """
+        if not isinstance(account_id, str) or not account_id.strip():
+            raise CapitalAPIError("CAPITAL_DEMO_ACCOUNT_SELECTION_REQUIRED")
         with self._lock:
-            if not self.expected_account_id:
-                raise CapitalAPIError("CAPITAL_DEMO_ACCOUNT_SELECTION_REQUIRED")
             accounts = self.discover_accounts()
-            matches = [a for a in accounts if a.account_id == self.expected_account_id]
+            matches = [account for account in accounts if account.account_id == account_id]
             if len(matches) != 1:
                 raise CapitalAPIError("CAPITAL_DEMO_ACCOUNT_NOT_UNIQUE")
-            account = matches[0]
-            if account.status != "ENABLED" or account.account_type != "CFD":
-                raise CapitalAPIError("CAPITAL_DEMO_ACCOUNT_NOT_ENABLED_CFD")
-            self._account = account
-            return account
+            selected = matches[0]
+            if selected.status != "ENABLED":
+                raise CapitalAPIError("CAPITAL_DEMO_ACCOUNT_NOT_ENABLED")
+            session = self._session
+            headers = {"CST": session.cst, "X-SECURITY-TOKEN": session.security_token}
+            switched = self.transport.request(
+                "PUT", "/api/v1/session", headers, {"accountId": selected.account_id}
+            )
+            if switched.status_code != 200:
+                raise CapitalAPIError("CAPITAL_DEMO_ACCOUNT_SWITCH_REJECTED")
+            # Never trust the switch response alone: independently read back
+            # the active account before releasing account-scoped credentials.
+            verified = self.transport.request("GET", "/api/v1/session", headers)
+            if verified.status_code != 200:
+                raise CapitalAPIError("CAPITAL_DEMO_ACCOUNT_SWITCH_VERIFY_FAILED")
+            active_id = verified.payload.get("accountId")
+            if active_id != selected.account_id:
+                raise CapitalAPIError("CAPITAL_DEMO_ACCOUNT_SWITCH_MISMATCH")
+            cst = self._header(switched.headers, "CST") if any(
+                key.lower() == "cst" for key in switched.headers
+            ) else session.cst
+            security_token = self._header(
+                switched.headers, "X-SECURITY-TOKEN"
+            ) if any(key.lower() == "x-security-token" for key in switched.headers) else session.security_token
+            now = self.clock()
+            self._session = CapitalDemoSession(
+                cst, security_token, active_id, session.created_at, now
+            )
+            self._account = selected
+            return selected
 
     def session_headers(self) -> dict[str, str]:
         with self._lock:
             session = self.authenticate()
-            if self._account is None:
-                self.discover_account()
-                session = self._session
+            if (self._account is None or session.active_account_id != self._account.account_id):
+                raise CapitalAPIError("CAPITAL_DEMO_ACCOUNT_NOT_ACTIVATED")
             now = self.clock()
             self._session = CapitalDemoSession(
                 session.cst, session.security_token, session.active_account_id,
