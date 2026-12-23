@@ -23,7 +23,7 @@ def main() -> int:
         print("REJECTED: CAP_ALLOW_TRADING must remain false for this workflow.")
         return 2
 
-    required = ("CAP_API_KEY", "CAP_IDENTIFIER", "CAP_API_PASSWORD", "CAP_ACCOUNT_ID")
+    required = ("CAP_API_KEY", "CAP_IDENTIFIER", "CAP_API_PASSWORD")
     missing = [name for name in required if not os.environ.get(name)]
     if missing:
         print("REJECTED: required protected environment values are missing: "
@@ -36,12 +36,15 @@ def main() -> int:
             identifier=os.environ["CAP_IDENTIFIER"],
             api_password=os.environ["CAP_API_PASSWORD"],
         )
+        selected_account_id = os.environ.get("CAP_ACCOUNT_ID", "").strip() or None
         provider = CapitalDemoSessionProvider(
             credentials=credentials,
-            expected_account_id=os.environ["CAP_ACCOUNT_ID"],
+            expected_account_id=selected_account_id,
             transport=UrllibCapitalDemoSessionTransport(),
         )
-        account = provider.discover_account()
+        accounts = provider.discover_accounts()
+        active_account_id = provider._session.active_account_id
+        selected_account = provider.discover_account() if selected_account_id else None
     except CapitalAPIError as exc:
         # CapitalAPIError messages are stable codes, never broker response
         # bodies or credentials.
@@ -54,11 +57,22 @@ def main() -> int:
         return 1
 
     print("ACCEPTED: Capital.com DEMO authentication and account discovery")
-    print(f"environment=DEMO")
-    print(f"account_id={account.account_id}")
-    print(f"account_type={account.account_type}")
-    print(f"account_status={account.status}")
-    print(f"currency={account.currency or 'UNREPORTED'}")
+    print("environment=DEMO")
+    print(f"active_account_id={active_account_id}")
+    print(f"discovered_account_count={len(accounts)}")
+    for index, account in enumerate(accounts, start=1):
+        print(
+            f"account_{index}: id={account.account_id} "
+            f"type={account.account_type} status={account.status} "
+            f"currency={account.currency or 'UNREPORTED'}"
+        )
+    if selected_account is not None:
+        print(
+            f"selected_account_verified={selected_account.account_id} "
+            f"type={selected_account.account_type} status={selected_account.status}"
+        )
+    else:
+        print("account_selection=NOT_CONFIGURED (discovery only)")
     print("order_submission=DISABLED")
     return 0
 
