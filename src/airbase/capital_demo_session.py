@@ -98,7 +98,7 @@ class UrllibCapitalDemoSessionTransport:
 
 
 class CapitalDemoSessionProvider:
-    """Serializes session creation and verifies the configured CFD account.
+    """Serializes session creation and explicit user-selected account activation.
 
     Capital documents ten-minute inactivity expiry. The provider refreshes
     conservatively after nine minutes of its own inactivity. It never retries
