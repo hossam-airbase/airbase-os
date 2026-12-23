@@ -1,0 +1,107 @@
+"""PostgreSQL concurrency and crash-recovery acceptance for the OMS journal."""
+import os
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from decimal import Decimal
+from uuid import uuid4
+
+POSTGRES_URL = os.getenv("AIRBASE_TEST_POSTGRES_URL")
+
+@unittest.skipUnless(POSTGRES_URL, "PostgreSQL integration service is not configured")
+class PostgreSQLOrderLifecycleTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import psycopg
+        from pathlib import Path
+        conninfo = POSTGRES_URL.replace("postgresql+psycopg://", "postgresql://")
+        migrations = Path(__file__).parents[1] / "migrations"
+        ordered = [
+            "0001_tdp001_phase2_postgresql.sql",
+            "0002_tdp001_durable_simulator.sql",
+            "0004_tdp004_durable_risk.sql",
+            "0005_tdp004_dispatch_fence.sql",
+            "0006_tdp004_fill_settlement.sql",
+            "0007_tdp004_reservation_dispatch_decision.sql",
+            "0008_tdp004_safety_audit.sql",
+            "0009_tdp004_order_kind.sql",
+            "0010_tdp004_protective_dispatch_fence.sql",
+            "0014_tdp005_order_lifecycle.sql",
+        ]
+        with psycopg.connect(conninfo, autocommit=True) as connection:
+            for name in ordered:
+                connection.execute((migrations / name).read_text(), prepare=False)
+
+    def setUp(self):
+        from airbase.database import OrderRepository
+        from airbase.domain import Direction, Environment, TradeIntent
+        from airbase.order_lifecycle import OrderLifecycleJournal
+        self.repository = OrderRepository(POSTGRES_URL)
+        self.journal = OrderLifecycleJournal(self.repository.engine)
+        intent = TradeIntent(
+            account_id=f"OMS-PG-{uuid4()}", environment=Environment.DEMO,
+            instrument="EURUSD", direction=Direction.BUY,
+            quantity=Decimal("0.10"), idempotency_key=uuid4(),
+        )
+        self.order, _ = self.repository.create_or_get(intent, "SUBMISSION_PENDING")
+        self.journal.ensure_initialized(self.order)
+
+    def tearDown(self):
+        self.repository.close()
+
+    def test_concurrent_transitions_have_one_serialized_winner(self):
+        from airbase.order_lifecycle import IllegalOrderTransition, OrderVersionConflict
+        def attempt(target):
+            try:
+                return self.journal.transition(
+                    self.order["order_id"], 1, target, "CONCURRENT_STATE_CHANGE",
+                    source="POSTGRES_TEST",
+                )
+            except (IllegalOrderTransition, OrderVersionConflict):
+                return None
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            outcomes = list(pool.map(attempt, ["ACCEPTED", "SUBMISSION_UNKNOWN"] * 4))
+        self.assertEqual(sum(value is not None for value in outcomes), 1)
+        events = self.journal.events(self.order["order_id"])
+        self.assertEqual([event["aggregate_version"] for event in events], [1, 2])
+
+    def test_restart_preserves_journal_and_recovery_closes_ack_crash_window(self):
+        order_id = self.order["order_id"]
+        self.repository.update_status(order_id, "ACCEPTED", "simulated-broker-ref")
+        self.repository.close()
+        from airbase.database import OrderRepository
+        from airbase.order_lifecycle import OrderLifecycleJournal
+        self.repository = OrderRepository(POSTGRES_URL)
+        self.journal = OrderLifecycleJournal(self.repository.engine)
+        self.assertEqual(self.journal.reconcile_all(), 1)
+        events = self.journal.events(order_id)
+        self.assertEqual(events[-1]["to_status"], "ACCEPTED")
+        self.assertEqual(events[-1]["source"], "RECOVERY")
+        self.assertEqual([event["aggregate_version"] for event in events], [1, 2])
+
+    def test_postgres_trigger_rejects_event_mutation(self):
+        from sqlalchemy import update
+        from sqlalchemy.exc import DBAPIError
+        from airbase.order_lifecycle import order_lifecycle_events
+        with self.assertRaises(DBAPIError):
+            with self.repository.engine.begin() as conn:
+                conn.execute(update(order_lifecycle_events).where(
+                    order_lifecycle_events.c.order_id == self.order["order_id"]
+                ).values(event_type="TAMPERED"))
+
+    def test_projection_head_and_event_commit_together(self):
+        from airbase.order_lifecycle import order_lifecycle_heads
+        self.journal.transition(
+            self.order["order_id"], 1, "ACCEPTED", "BROKER_ACKNOWLEDGED",
+            source="SIMULATOR",
+        )
+        with self.repository.engine.connect() as conn:
+            head = conn.execute(order_lifecycle_heads.select().where(
+                order_lifecycle_heads.c.order_id == self.order["order_id"]
+            )).mappings().one()
+            order = self.repository.get_order(self.order["order_id"])
+        self.assertEqual(head["aggregate_version"], 2)
+        self.assertEqual(head["status"], "ACCEPTED")
+        self.assertEqual(order["status"], "ACCEPTED")
+
+if __name__ == "__main__":
+    unittest.main()
