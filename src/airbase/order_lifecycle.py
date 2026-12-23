@@ -3,36 +3,10 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 from uuid import uuid4
-from sqlalchemy import Column, DateTime, ForeignKey, Integer, String, Table, UniqueConstraint, Uuid, insert, select, update
-from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.types import JSON
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
-from airbase.database import metadata, orders
+from airbase.database import orders, order_lifecycle_heads, order_lifecycle_events
 
-json_type = JSON().with_variant(JSONB(), "postgresql")
-order_lifecycle_heads = Table(
-    "order_lifecycle_heads", metadata,
-    Column("order_id", Uuid(as_uuid=False), ForeignKey("orders.order_id"), primary_key=True),
-    Column("aggregate_version", Integer, nullable=False),
-    Column("status", String(40), nullable=False),
-    Column("updated_at", DateTime(timezone=True), nullable=False),
-)
-order_lifecycle_events = Table(
-    "order_lifecycle_events", metadata,
-    Column("event_id", Uuid(as_uuid=False), primary_key=True),
-    Column("order_id", Uuid(as_uuid=False), ForeignKey("orders.order_id"), nullable=False),
-    Column("aggregate_version", Integer, nullable=False),
-    Column("event_type", String(96), nullable=False),
-    Column("from_status", String(40)),
-    Column("to_status", String(40), nullable=False),
-    Column("source", String(48), nullable=False),
-    Column("actor", String(128), nullable=False),
-    Column("correlation_id", String(128)),
-    Column("causation_id", String(128)),
-    Column("payload", json_type, nullable=False),
-    Column("occurred_at", DateTime(timezone=True), nullable=False),
-    UniqueConstraint("order_id", "aggregate_version", name="uq_order_lifecycle_order_version"),
-)
 _ALLOWED = {
     "SUBMISSION_PENDING": frozenset({"ACCEPTED", "SUBMISSION_UNKNOWN", "REJECTED_BROKER", "SUBMISSION_BLOCKED", "MANUAL_RECONCILIATION"}),
     "SUBMISSION_UNKNOWN": frozenset({"ACCEPTED", "REJECTED_BROKER", "MANUAL_RECONCILIATION"}),
@@ -130,6 +104,26 @@ class OrderLifecycleJournal:
             payload=payload, occurred_at=now,
         ))
         return next_version
+
+    def record_projection_transition(self, order: dict[str, Any], *, source: str,
+                                      event_type: str = "ORDER_STATUS_OBSERVED") -> int | None:
+        """Journal an already-committed broker/repository projection update."""
+        order_id, target = str(order["order_id"]), str(order["status"])
+        with self.engine.begin() as conn:
+            stmt = select(order_lifecycle_heads).where(order_lifecycle_heads.c.order_id == order_id)
+            if self.engine.dialect.name == "postgresql":
+                stmt = stmt.with_for_update()
+            head = conn.execute(stmt).mappings().first()
+            if head is None:
+                raise OrderLifecycleError(f"Lifecycle head not initialized for {order_id}")
+            if str(head["status"]) == target:
+                return None
+            return self._transition_in_transaction(
+                conn, order_id, int(head["aggregate_version"]), target, event_type,
+                source=source, actor="airbase-outbox-worker",
+                payload={"broker_order_id": order.get("broker_order_id")},
+                correlation_id=None, causation_id=None,
+            )
 
     def events(self, order_id: str) -> list[dict[str, Any]]:
         with self.engine.connect() as conn:
