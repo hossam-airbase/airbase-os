@@ -16,8 +16,9 @@ The provider does not place, amend, or close orders. OMS, durable risk reservati
 - Session reuse expires conservatively after nine minutes of provider-observed inactivity, ahead of Capital.com's documented ten-minute inactivity limit.
 - Authentication requires both CST and X-SECURITY-TOKEN response headers.
 - Active-account identity is verified independently with authenticated `GET /api/v1/session`, rather than assumed from the `POST /session` response.
-- Discovery requires exactly one matching account with status ENABLED and accountType CFD.
-- Session headers are withheld until account discovery succeeds.
+- Discovery enumerates the broker-reported primary and sub-accounts through `GET /api/v1/accounts`, validates unique account IDs, and verifies the active account from authenticated `GET /api/v1/session`.
+- No account is selected implicitly. An optional `CAP_ACCOUNT_ID` identifies the operator-selected account; it must resolve to exactly one ENABLED CFD account.
+- Session headers are withheld until explicit account selection and validation succeed.
 - Stable error codes avoid echoing credentials or response bodies.
 - No automatic retry is performed on authentication or account discovery errors.
 
@@ -27,7 +28,7 @@ Configure GitHub Environment `capital-demo-acceptance` secrets only after the re
 - `CAP_API_PASSWORD`
 - `CAP_IDENTIFIER`
 
-Configure `CAP_ACCOUNT_ID` as a protected environment variable only after discovery has independently confirmed the intended DEMO account. Login identifier and account ID are distinct values.
+`CAP_ACCOUNT_ID` is optional for the first discovery run. The workflow lists all broker-reported accounts, including primary and sub-accounts, and identifies the currently active account. After reviewing that list, configure the chosen account ID as a protected environment variable and rerun to validate that exact account. Login identifier and account ID are distinct values.
 
 Never store CST or X-SECURITY-TOKEN as long-lived GitHub secrets. They are ephemeral runtime session tokens. Never print credentials, tokens, authorization headers, or raw authentication response bodies.
 
@@ -38,25 +39,29 @@ Never store CST or X-SECURITY-TOKEN as long-lived GitHub secrets. They are ephem
 | HTTP/auth rejection | Stable sanitized error; no retry |
 | Missing CST/token header | Fail closed |
 | Active account mismatch | Refuse session |
-| Missing/duplicate account | Refuse account discovery |
-| Disabled or non-CFD account | Refuse account discovery |
+| Malformed/duplicate account list | Refuse account discovery |
+| Active account absent from account list | Refuse account discovery |
+| No explicit account selection | Permit listing only; withhold verified execution session |
+| Disabled or non-CFD selected account | Refuse account selection |
 | Session idle threshold reached | Create a new DEMO session before the next operation |
 | Mutation outcome ambiguous | Existing execution adapter retains unknown state; never auto-retry |
 
 ## Operational acceptance
 1. Store DEMO credentials only in the protected GitHub Environment.
-2. Run authentication/account-discovery workflow with no order submission permission.
-3. Confirm exact account ID, CFD account type, ENABLED status and currency.
-4. Confirm logs contain no credential or session-token material.
-5. Verify wrong-account, disabled-account and non-CFD scenarios fail closed.
-6. Keep `CAP_ALLOW_TRADING=false` until a separate supervised DEMO execution acceptance is approved.
+2. Run authentication/account-discovery workflow with no order submission permission and without `CAP_ACCOUNT_ID`.
+3. Review the enumerated primary/sub-account IDs, types, statuses and currencies; confirm which account is active.
+4. Set `CAP_ACCOUNT_ID` to the intended DEMO CFD account and rerun to validate exact account selection.
+5. Confirm logs contain no credential or session-token material.
+6. Verify wrong-account, disabled-account and non-CFD scenarios fail closed.
+7. Keep `CAP_ALLOW_TRADING=false` until a separate supervised DEMO execution acceptance is approved.
 
 ### Automated session acceptance
 - Missing CST or X-SECURITY-TOKEN: authentication fails closed.
 - At the nine-minute provider-idle boundary: a fresh authentication is required before returning session headers.
 - Before the idle boundary: the current session is reused.
 - Eight concurrent callers: one authentication request is made and all callers receive the same established session.
-- Active-account verification: authentication response alone is insufficient; authenticated `GET /session` must return the configured account ID before headers are released.
+- Account discovery: all primary/sub-accounts are enumerated; active account must appear in the list.
+- Explicit selection: no account is silently chosen; selected `CAP_ACCOUNT_ID` must resolve to an ENABLED CFD account before headers are released.
 - The concurrency guarantee is process-local. Multi-process session ownership remains a deployment blocker, not something this test claims to solve.
 
 ## Broker specification caveats
