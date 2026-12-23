@@ -64,13 +64,16 @@ class OrderManagementSystem:
                     self.reservation_ttl_seconds)
             except ReservationLimitExceeded as exc:
                 raise PermissionError("ATOMIC_EXPOSURE_RESERVATION_LIMIT") from exc
+        row = None
         try:
             row,_created=self.repository.create_or_get(intent,OrderStatus.SUBMISSION_PENDING.value)
             self.lifecycle_journal.ensure_initialized(row)
             if reservation_id is not None:
                 self.safety_store.associate_order(reservation_id, row["order_id"])
         except Exception:
-            if reservation_id is not None:
+            # Once the order/outbox commit exists, retain its exposure hold. Recovery must
+            # reconcile the persisted order before any reservation can be released.
+            if reservation_id is not None and row is None:
                 self.safety_store.release_reservation(reservation_id)
             raise
         return self._to_result(row)
