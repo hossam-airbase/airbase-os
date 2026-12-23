@@ -48,8 +48,18 @@ def main() -> None:
     except ImportError as exc:
         raise RuntimeError('Install the API extra: pip install -e ".[api]"') from exc
 
-    host = os.environ.get("AIRBASE_API_HOST", "127.0.0.1")
-    port = int(os.environ.get("AIRBASE_API_PORT", "8000"))
+    # Render injects PORT and requires a public-interface bind. Keep the
+    # safer loopback/8000 defaults for local development and honor explicit
+    # overrides for Docker or other hosting environments.
+    is_render = os.environ.get("RENDER", "").lower() == "true"
+    default_host = "0.0.0.0" if is_render else "127.0.0.1"
+    host = os.environ.get("AIRBASE_API_HOST", default_host)
+    port_value = (
+        os.environ.get("PORT")
+        or os.environ.get("AIRBASE_API_PORT")
+        or ("10000" if is_render else "8000")
+    )
+    port = int(port_value)
     uvicorn.run(create_app(), host=host, port=port, proxy_headers=False, server_header=False)
 
 
