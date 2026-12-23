@@ -92,3 +92,17 @@ These tests use a fake transport. They prove adapter behavior against the declar
 - API onboarding: https://help.capital.com/hc/en-us/articles/6630772720402-How-to-start-using-Capital-com-API
 
 Unverified broker semantics remain tagged `VERIFY_AGAINST_BROKER_SPEC`. This document is an engineering contract, not broker certification, regulatory approval, or authorization to trade.
+
+## 9. Confirmation-to-OMS lifecycle bridge
+
+`src/airbase/capital_demo_lifecycle.py` provides a narrow reconciliation service:
+- validates the Airbase order exists and its account/environment match the requested DEMO scope before broker access;
+- reads the deal confirmation using the returned `dealReference`;
+- maps only explicit `OPEN + ACCEPTED` with a non-empty broker `dealId` to OMS `ACCEPTED`;
+- maps explicit rejection to `REJECTED_BROKER`;
+- leaves pending, incomplete, missing-ID and multi-affected-deal responses unresolved;
+- applies the mapped state through the versioned lifecycle-aware repository transaction.
+
+It does not infer fills, partial fills, final close, or risk-reservation settlement from a confirmation response. Those require independently verified broker facts and the fill-ledger/reservation orchestration.
+
+Unit tests cover accepted, rejected, missing deal ID, non-terminal confirmation, scope mismatch and multiple affected deals. These are fake-adapter tests; they do not replace a controlled broker DEMO acceptance.
