@@ -85,6 +85,34 @@ def _insert_initial_order_lifecycle(conn, row: dict[str, Any], source: str = "OM
         occurred_at=now,
     ))
 
+def _journal_order_transition(conn, engine: Engine, order_id: str, to_status: str,
+                             event_type: str, source: str, *,
+                             broker_order_id: str | None = None,
+                             payload: dict[str, Any] | None = None) -> bool:
+    """Update order projection and lifecycle journal in the caller's transaction."""
+    from airbase.order_lifecycle import OrderLifecycleJournal
+    head_stmt = select(order_lifecycle_heads).where(
+        order_lifecycle_heads.c.order_id == order_id
+    )
+    if engine.dialect.name == "postgresql":
+        head_stmt = head_stmt.with_for_update()
+    head = conn.execute(head_stmt).mappings().first()
+    if head is None:
+        raise RuntimeError(f"Missing lifecycle head for order {order_id}")
+    current = str(head["status"])
+    if current != to_status:
+        OrderLifecycleJournal(engine)._transition_in_transaction(
+            conn, order_id, int(head["aggregate_version"]), to_status, event_type,
+            source=source, actor="airbase-order-repository", payload=payload or {},
+            correlation_id=None, causation_id=None,
+        )
+    values = {"broker_order_id": broker_order_id,
+              "updated_at": datetime.now(timezone.utc)}
+    if current == to_status:
+        conn.execute(update(orders).where(orders.c.order_id == order_id).values(**values))
+    return current != to_status
+
+
 outbox = Table(
     "outbox_events", metadata,
     Column("event_id", Uuid(as_uuid=False), primary_key=True),
@@ -310,9 +338,10 @@ class OrderRepository:
             ).values(published_at=now, locked_until=None, lock_token=None))
             if result.rowcount != 1:
                 return False
-            conn.execute(update(orders).where(
-                orders.c.order_id == order_id
-            ).values(status=status, broker_order_id=broker_order_id, updated_at=now))
+            _journal_order_transition(
+                conn, self.engine, order_id, status, "BROKER_SUBMISSION_ACKNOWLEDGED",
+                "DISPATCH", broker_order_id=broker_order_id,
+            )
             return True
 
     def block_protective_exit_before_dispatch(self, event_id: str, lock_token: str,
@@ -329,11 +358,14 @@ class OrderRepository:
                      last_error=reason[:2000]))
             if result.rowcount != 1:
                 return False
-            changed = conn.execute(update(orders).where(
-                orders.c.order_id == order_id,
-                orders.c.status == "PROTECTIVE_EXIT_PENDING",
-            ).values(status=status, updated_at=now))
-            return changed.rowcount == 1
+            current = conn.execute(select(orders.c.status).where(
+                orders.c.order_id == order_id
+            )).scalar_one_or_none()
+            if current != "PROTECTIVE_EXIT_PENDING":
+                return False
+            _journal_order_transition(conn, self.engine, order_id, status,
+                "PROTECTIVE_EXIT_BLOCKED", "SAFETY_FENCE", payload={"reason": reason[:256]})
+            return True
 
     def block_entry_before_dispatch(self, event_id: str, lock_token: str,
                                     order_id: str, reason: str, status: str = "SUBMISSION_BLOCKED") -> bool:
@@ -348,11 +380,15 @@ class OrderRepository:
                      last_error=reason[:2000]))
             if result.rowcount != 1:
                 return False
-            conn.execute(update(orders).where(
-                orders.c.order_id == order_id,
-                orders.c.status.in_(["SUBMISSION_PENDING", "SUBMISSION_UNKNOWN",
-                                    "PROTECTIVE_EXIT_UNKNOWN"]),
-            ).values(status=status, updated_at=now))
+            current = conn.execute(select(orders.c.status).where(
+                orders.c.order_id == order_id
+            )).scalar_one_or_none()
+            if current not in ("SUBMISSION_PENDING", "SUBMISSION_UNKNOWN",
+                               "PROTECTIVE_EXIT_UNKNOWN"):
+                return False
+            _journal_order_transition(conn, self.engine, order_id, status,
+                "ORDER_BLOCKED_BEFORE_DISPATCH", "SAFETY_FENCE",
+                payload={"reason": reason[:256]})
             return True
 
     def acknowledge_outbox(self, event_id: str, lock_token: str) -> bool:
@@ -391,24 +427,24 @@ class OrderRepository:
                 outbox.c.published_at.is_(None),
             ).values(**values))
             if result.rowcount == 1 and dead:
-                conn.execute(update(orders).where(
-                    orders.c.order_id == order_id
-                ).values(status="SUBMISSION_UNKNOWN", updated_at=now))
+                _journal_order_transition(conn, self.engine, order_id,
+                    "SUBMISSION_UNKNOWN", "OUTBOX_RETRY_EXHAUSTED", "OUTBOX",
+                    payload={"attempts": int(current), "error": error[:256]})
             return result.rowcount == 1, dead
 
     def reconcile_order(self, order_id: str, broker_order_id: str) -> bool:
         """Atomically apply broker truth and close any related unresolved outbox event."""
         now = datetime.now(timezone.utc)
         with self.engine.begin() as conn:
-            result = conn.execute(update(orders).where(
-                orders.c.order_id == order_id,
-                orders.c.status.in_(["SUBMISSION_PENDING", "SUBMISSION_UNKNOWN",
-                                    "PROTECTIVE_EXIT_UNKNOWN"]),
-            ).values(
-                status="ACCEPTED", broker_order_id=broker_order_id, updated_at=now,
-            ))
-            if result.rowcount != 1:
+            current = conn.execute(select(orders.c.status).where(
+                orders.c.order_id == order_id
+            )).scalar_one_or_none()
+            if current not in ("SUBMISSION_PENDING", "SUBMISSION_UNKNOWN",
+                               "PROTECTIVE_EXIT_UNKNOWN"):
                 return False
+            _journal_order_transition(conn, self.engine, order_id, "ACCEPTED",
+                "BROKER_ORDER_RECONCILED", "BROKER_RECONCILIATION",
+                broker_order_id=broker_order_id)
             conn.execute(update(outbox).where(
                 outbox.c.aggregate_id == order_id,
                 outbox.c.published_at.is_(None),
@@ -417,6 +453,25 @@ class OrderRepository:
                 dead_lettered_at=None,
             ))
             return True
+
+    def apply_broker_order_transition(self, order_id: str, status: str, event_type: str,
+                                      broker_order_id: str | None = None,
+                                      payload: dict[str, Any] | None = None) -> bool:
+        """Apply a broker-authoritative lifecycle fact and projection atomically.
+
+        Use for fills, partial fills, cancellation, expiry and rejection. The journal's
+        transition map rejects out-of-order or unsupported broker facts.
+        """
+        with self.engine.begin() as conn:
+            exists = conn.execute(select(orders.c.order_id).where(
+                orders.c.order_id == order_id
+            )).scalar_one_or_none()
+            if exists is None:
+                return False
+            return _journal_order_transition(
+                conn, self.engine, order_id, status, event_type, "BROKER_RECONCILIATION",
+                broker_order_id=broker_order_id, payload=payload or {},
+            )
 
     def pending_outbox(self, limit: int = 100) -> list[dict[str, Any]]:
         with self.engine.connect() as conn:
