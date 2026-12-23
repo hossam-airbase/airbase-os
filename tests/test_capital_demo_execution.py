@@ -136,13 +136,28 @@ class CapitalDemoExecutionAdapterTests(unittest.TestCase):
     def test_precision_and_invalid_size_fail_closed(self):
         transport = FakeTransport(account_responses())
         adapter = self.make_adapter(transport)
-        with self.assertRaises(ValueError):
+        adapter.instrument_rules["EURUSD"] = {
+            "min_size": "0.0000000000000000001",
+            "max_size": "1",
+            "size_step": "0.0000000000000000001",
+        }
+        with self.assertRaisesRegex(ValueError, "safe JSON numeric precision"):
             adapter.submit_market_position({
                 "account_id": "DEMO-ACCOUNT-1", "environment": "DEMO",
                 "epic": "EURUSD", "direction": "BUY",
                 "size": "0.1234567890123456789",
             })
         self.assertEqual(len(transport.calls), 2)
+
+    def test_broker_identifiers_cannot_inject_api_path_segments(self):
+        transport = FakeTransport()
+        adapter = self.make_adapter(transport)
+        with self.assertRaisesRegex(ValueError, "Invalid deal_reference"):
+            adapter.confirm_submission("../positions")
+        with self.assertRaisesRegex(ValueError, "Invalid deal_id"):
+            adapter.close_entire_position(
+                "DEMO-ACCOUNT-1", "DEMO", "../positions")
+        self.assertEqual(transport.calls, [])
 
 
 if __name__ == "__main__":
