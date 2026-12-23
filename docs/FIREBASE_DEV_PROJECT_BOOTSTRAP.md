@@ -1,12 +1,12 @@
 # Firebase development project bootstrap
 
-**Purpose:** create an isolated development Firebase project without enabling billing or changing production resources.
+**Purpose:** record the completed isolated development Firebase project setup and preserve the repeatable procedure for future test/production environments.
 
-## Provisioning boundary
+## Current development project (completed)\n\n- Firebase project: `Airbase OS Development`\n- Project ID: `airbase-os-development`\n- Project number: `1002871231726`\n- Web App: registered\n- Authentication providers: Google and Email/Password enabled; Phone/SMS disabled\n- Billing: remain on Spark; do not attach a billing account\n- Analytics: not required for the initial authentication integration\n\nThe Web App's public configuration is supplied through `apps/web/.env.local` or deployment environment variables. The API key is public client configuration, not an Admin SDK credential. Do not commit a private key or service-account JSON.\n\n## Provisioning boundary
 
 Project creation requires an authenticated Google account with permission to create Google Cloud projects and accept Firebase terms. This repository change does not create a Google Cloud project, accept terms, or alter the user's Google account. Never place Google credentials or service-account private keys in GitHub or chat.
 
-Use a separate project ID such as `airbase-dev-<unique-suffix>`; verify the ID is globally available. Do not reuse a production project.
+Future test and production environments must use separate project IDs. Do not reuse `airbase-os-development` for production.
 
 ## No-cost setup
 

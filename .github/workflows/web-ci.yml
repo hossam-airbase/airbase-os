@@ -1,0 +1,39 @@
+name: Web CI
+
+on:
+  push:
+    branches: ["work/*"]
+    paths:
+      - "apps/web/**"
+      - ".github/workflows/web-ci.yml"
+  pull_request:
+    paths:
+      - "apps/web/**"
+      - ".github/workflows/web-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+      - name: Type-check
+        run: npm run typecheck
+      - name: Production build
+        run: npm run build
+        env:
+          NEXT_PUBLIC_FIREBASE_API_KEY: ci-public-config-placeholder
+          NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN: airbase-os-development.firebaseapp.com
+          NEXT_PUBLIC_FIREBASE_PROJECT_ID: airbase-os-development
+          NEXT_PUBLIC_FIREBASE_APP_ID: 1:1002871231726:web:caec57664001cbfafa4fff

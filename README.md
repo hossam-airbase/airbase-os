@@ -64,3 +64,10 @@ Operational settings:
 - `AIRBASE_LOG_LEVEL` (default INFO)
 
 Dead-lettered events are not automatically retried. Alert on them, inspect `last_error`, and run broker reconciliation before any manual redrive.
+
+
+## Web application
+
+The first Next.js frontend is under [apps/web](apps/web/README.md). It provides Firebase Google and email/password sign-in plus a risk-first workspace shell. It deliberately reports broker and API services as disconnected until the authenticated backend routes are mounted. See [WEB_FRONTEND.md](docs/WEB_FRONTEND.md).
+
+The web app uses memory-only Firebase authentication in this initial phase. A reload requires sign-in again; a persistent server-managed session-cookie flow is a separate security-reviewed backend phase.
