@@ -121,6 +121,27 @@ class CapitalDemoSessionProviderTests(unittest.TestCase):
         self.assertEqual(len(transport.calls), 2)
 
 
+
+    def test_session_headers_reverify_account_after_idle_session_expiry(self):
+        clock = FakeClock()
+        transport = FakeTransport([
+            auth_response(token_suffix="-1"), active_session_response(), accounts_response(),
+            auth_response(token_suffix="-2"), active_session_response(), accounts_response(),
+        ])
+        provider = self.provider(transport, clock)
+
+        first_headers = provider.session_headers()
+        self.assertEqual(provider.verified_account.account_id, "DEMO-1")
+        clock.advance(timedelta(minutes=9))
+        second_headers = provider.session_headers()
+
+        self.assertNotEqual(first_headers["CST"], second_headers["CST"])
+        self.assertEqual(provider.verified_account.account_id, "DEMO-1")
+        self.assertEqual([call[1] for call in transport.calls], [
+            "/api/v1/session", "/api/v1/session", "/api/v1/accounts",
+            "/api/v1/session", "/api/v1/session", "/api/v1/accounts",
+        ])
+
     def test_concurrent_authentication_creates_only_one_session(self):
         import threading
 
