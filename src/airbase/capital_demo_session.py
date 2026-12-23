@@ -234,3 +234,8 @@ class CapitalDemoSessionProvider:
     def verified_account(self) -> CapitalDemoAccount | None:
         with self._lock:
             return self._account
+
+    @property
+    def active_account_id(self) -> str | None:
+        with self._lock:
+            return self._session.active_account_id if self._session else None
