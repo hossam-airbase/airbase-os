@@ -1,72 +1,69 @@
-# TDP-007 — Capital.com DEMO Authentication and Account Discovery
+# TDP-007 — Capital.com Authentication, Account Discovery and Activation
 
 ## Status
-Implementation branch: `work/tdp-007-capital-demo-auth`, based on PR #8 head. DEMO only. Draft acceptance; no broker credentials or live orders are part of this change.
+Implementation branch: `work/tdp-007-capital-demo-auth`, stacked on TDP-006. Current acceptance scope is DEMO authentication and account discovery. No LIVE execution is enabled.
 
-## Context and boundaries
-TDP-005 introduced an execution adapter that consumes already-established CST and X-SECURITY-TOKEN values. TDP-007 supplies the missing authentication boundary and verifies the intended account before downstream adapters receive session headers.
+## Product workflow
+Airbase must not require a preconfigured `CAP_ACCOUNT_ID` and must never choose an account implicitly.
 
-The provider does not place, amend, or close orders. OMS, durable risk reservations, kill-switch fences, lifecycle journal and broker confirmation remain separate controls.
+1. User selects the environment (DEMO or LIVE) and enters the broker credentials through a protected server-side flow.
+2. Airbase authenticates against the environment-specific Capital.com API host.
+3. Airbase retrieves every account returned by authenticated `GET /api/v1/accounts`.
+4. Airbase displays account identity, type, status and currency to the user.
+5. User explicitly selects one account.
+6. Backend sends `PUT /api/v1/session` with the selected `accountId`.
+7. Backend reads `GET /api/v1/session` and verifies that the broker reports the selected account as active.
+8. Only after read-back verification may account-scoped session headers be released to downstream services.
 
-## Design
+The active account on initial login is informational only; it is not treated as user consent to activate that account for Airbase operations.
+
+## Design and safety boundaries
 - Immutable typed credentials, account and session records.
-- Transport is injected for deterministic contract tests.
-- Production transport pins every request to the official DEMO host.
-- Session creation is serialized with an in-process reentrant lock. Concurrent callers share one successful session creation; this is not a distributed lock.
-- Session reuse expires conservatively after nine minutes of provider-observed inactivity, ahead of Capital.com's documented ten-minute inactivity limit.
-- Authentication requires both CST and X-SECURITY-TOKEN response headers.
-- Active-account identity is verified independently with authenticated `GET /api/v1/session`, rather than assumed from the `POST /session` response.
-- Discovery enumerates the broker-reported primary and sub-accounts through `GET /api/v1/accounts`, validates unique account IDs, and verifies the active account from authenticated `GET /api/v1/session`.
-- No account is selected implicitly. An optional `CAP_ACCOUNT_ID` identifies the operator-selected account; it must resolve to exactly one ENABLED CFD account.
-- Session headers are withheld until explicit account selection and validation succeed.
-- Stable error codes avoid echoing credentials or response bodies.
-- No automatic retry is performed on authentication or account discovery errors.
+- Injected transport for deterministic contract tests.
+- Current implementation pins requests to the official DEMO host.
+- Session creation and account activation are serialized within one process using an `RLock`; this is not distributed coordination.
+- Nine-minute provider-observed idle threshold is conservative relative to Capital.com's documented ten-minute session inactivity.
+- `GET /accounts` discovery does not switch accounts.
+- `activate_account(account_id)` accepts only an ID found in the latest authenticated account list and requires an ENABLED account.
+- Account activation uses documented `PUT /session` then independently verifies `GET /session`.
+- No account-scoped headers are released until explicit activation and read-back verification succeed.
+- Authentication and account selection do not submit, amend or close orders.
+- Existing OMS/risk/kill-switch/lifecycle controls remain mandatory for all order mutations.
+- Never log credentials, CST, X-SECURITY-TOKEN, authorization headers or raw authentication payloads.
 
-## Credential handling
-Configure GitHub Environment `capital-demo-acceptance` secrets only after the reviewed workflow is in place:
-- `CAP_API_KEY`
-- `CAP_API_PASSWORD`
-- `CAP_IDENTIFIER`
+## Environment separation
+DEMO and LIVE must use distinct, pinned API base URLs and independent credential configuration. A DEMO session must never fall back to LIVE and vice versa. This PR's provider is DEMO-only. LIVE authentication and activation must be implemented as a separate, explicitly approved milestone with the same account-selection contract; do not enable LIVE by changing a runtime string or environment variable in this DEMO adapter.
 
-`CAP_ACCOUNT_ID` is optional for the first discovery run. The workflow lists all broker-reported accounts, including primary and sub-accounts, and identifies the currently active account. After reviewing that list, configure the chosen account ID as a protected environment variable and rerun to validate that exact account. Login identifier and account ID are distinct values.
+## Account eligibility
+The UI may display every broker-reported account. Account activation requires broker status `ENABLED`. Airbase's CFD execution adapter must independently reject unsupported account types (for example, non-CFD) before any order path. Display/activation is not trading authorization.
 
-Never store CST or X-SECURITY-TOKEN as long-lived GitHub secrets. They are ephemeral runtime session tokens. Never print credentials, tokens, authorization headers, or raw authentication response bodies.
-
-## Failure modes and controls
+## Failure modes
 | Failure | Required behavior |
 |---|---|
-| Missing credential | Fail at configuration boundary |
-| HTTP/auth rejection | Stable sanitized error; no retry |
-| Missing CST/token header | Fail closed |
-| Active account mismatch | Refuse session |
-| Malformed/duplicate account list | Refuse account discovery |
-| Active account absent from account list | Refuse account discovery |
-| No explicit account selection | Permit listing only; withhold verified execution session |
-| Disabled or non-CFD selected account | Refuse account selection |
-| Session idle threshold reached | Create a new DEMO session before the next operation |
-| Mutation outcome ambiguous | Existing execution adapter retains unknown state; never auto-retry |
+| Missing/invalid credentials | Reject authentication; sanitized error |
+| Missing CST or X-SECURITY-TOKEN | Fail closed |
+| Malformed/duplicate account list | Reject discovery |
+| Active account absent from returned list | Reject discovery |
+| User selects an ID not in latest list | Reject activation |
+| Selected account disabled | Reject activation |
+| PUT /session rejected or times out | Do not assume activation; require fresh broker verification |
+| GET /session does not return selected ID | Fail closed; no account headers |
+| Session expires | Reauthenticate, rediscover and require explicit reactivation |
+| Ambiguous order mutation | Preserve unknown state; never blind retry |
 
-## Operational acceptance
-1. Store DEMO credentials only in the protected GitHub Environment.
-2. Run authentication/account-discovery workflow with no order submission permission and without `CAP_ACCOUNT_ID`.
-3. Review the enumerated primary/sub-account IDs, types, statuses and currencies; confirm which account is active.
-4. Set `CAP_ACCOUNT_ID` to the intended DEMO CFD account and rerun to validate exact account selection.
-5. Confirm logs contain no credential or session-token material.
-6. Verify wrong-account, disabled-account and non-CFD scenarios fail closed.
-7. Keep `CAP_ALLOW_TRADING=false` until a separate supervised DEMO execution acceptance is approved.
+## Broker contract
+Official Capital.com documentation describes `GET /accounts`, `GET /session`, and `PUT /session` with `accountId` to switch the active account. It documents that switching account type removes WebSocket subscriptions; subscriptions must be re-established. See [Capital.com Public API](https://open-api.capital.com/).
 
-### Automated session acceptance
-- Missing CST or X-SECURITY-TOKEN: authentication fails closed.
-- At the nine-minute provider-idle boundary: a fresh authentication is required before returning session headers.
-- Before the idle boundary: the current session is reused.
-- Eight concurrent callers: one authentication request is made and all callers receive the same established session.
-- Account discovery: all primary/sub-accounts are enumerated; active account must appear in the list.
-- Explicit selection: no account is silently chosen; selected `CAP_ACCOUNT_ID` must resolve to an ENABLED CFD account before headers are released.
-- The concurrency guarantee is process-local. Multi-process session ownership remains a deployment blocker, not something this test claims to solve.
+`VERIFY_AGAINST_BROKER_SPEC`: live-vs-demo account enumeration semantics; whether account-switch response rotates CST or X-SECURITY-TOKEN; exact effects on REST/WebSocket sessions; cross-worker session ownership; behavior after network timeout on PUT; account-type eligibility and any additional permissions. The implementation must not infer success from the PUT response alone.
 
-## Broker specification caveats
-`VERIFY_AGAINST_BROKER_SPEC`: response header case/availability, account-switch behavior, inactivity semantics, session concurrency across processes, rate limits and any session renewal endpoint. The implementation serializes only within one process; multi-worker deployments must use a single session owner or a distributed lease before sharing session state.
-
-## Security ADR
-Decision: isolate authentication from execution and inject transport/session provider dependencies.
-Trade-off: a synchronous in-process lock is simple and auditable for the current modular monolith, but it is not a distributed lock. Do not run multiple independent session owners for the same API key until deployment coordination is implemented.
+## Acceptance
+- Authentication succeeds against DEMO host only.
+- Account list is returned without any `CAP_ACCOUNT_ID` configuration.
+- Initial active account is displayed but not implicitly selected.
+- User-selected ID must be present in the discovered list.
+- PUT switch followed by GET read-back confirms selected account.
+- Unknown/disabled account and mismatched read-back fail closed.
+- After idle expiry, explicit activation is required again.
+- Logs contain no credentials or session tokens.
+- Acceptance script performs discovery only and never changes the active account or submits orders.
+- Multi-process session coordination remains a deployment gate.
