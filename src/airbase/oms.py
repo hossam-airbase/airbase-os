@@ -6,6 +6,7 @@ from airbase.database import IdempotencyConflict, canonical_payload, payload_dig
 from airbase.domain import OrderStatus, TradeIntent
 from airbase.risk import RiskContext, RiskGate
 from airbase.safety import DurableRiskStore, ReservationLimitExceeded
+from airbase.order_lifecycle import OrderLifecycleJournal
 
 @dataclass(frozen=True)
 class OrderResult:
@@ -17,13 +18,14 @@ class OrderResult:
 class OrderManagementSystem:
     def __init__(self, repository, risk_gate: RiskGate, get_state,
                  get_risk_context=None, safety_store: DurableRiskStore | None=None,
-                 reservation_ttl_seconds: int=300):
+                 reservation_ttl_seconds: int=300, lifecycle_journal=None):
         self.repository=repository
         self.risk_gate=risk_gate
         self.get_state=get_state
         self.get_risk_context=get_risk_context
         self.safety_store=safety_store
         self.reservation_ttl_seconds=reservation_ttl_seconds
+        self.lifecycle_journal = lifecycle_journal or OrderLifecycleJournal(repository.engine)
 
     def submit(self, intent: TradeIntent) -> OrderResult:
         existing=self.repository.get_by_key(intent.account_id,intent.environment.value,
@@ -31,6 +33,7 @@ class OrderManagementSystem:
         if existing is not None:
             if existing["payload_hash"]!=payload_digest(canonical_payload(intent)):
                 raise IdempotencyConflict("Idempotency key reused with a different order payload.")
+            self.lifecycle_journal.ensure_initialized(existing)
             return self._to_result(existing)
         context=self.get_risk_context() if self.get_risk_context else None
         if self.safety_store is not None:
@@ -61,12 +64,16 @@ class OrderManagementSystem:
                     self.reservation_ttl_seconds)
             except ReservationLimitExceeded as exc:
                 raise PermissionError("ATOMIC_EXPOSURE_RESERVATION_LIMIT") from exc
+        row = None
         try:
             row,_created=self.repository.create_or_get(intent,OrderStatus.SUBMISSION_PENDING.value)
+            self.lifecycle_journal.ensure_initialized(row)
             if reservation_id is not None:
                 self.safety_store.associate_order(reservation_id, row["order_id"])
         except Exception:
-            if reservation_id is not None:
+            # Once the order/outbox commit exists, retain its exposure hold. Recovery must
+            # reconcile the persisted order before any reservation can be released.
+            if reservation_id is not None and row is None:
                 self.safety_store.release_reservation(reservation_id)
             raise
         return self._to_result(row)
