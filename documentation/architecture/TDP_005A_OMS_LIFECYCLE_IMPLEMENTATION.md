@@ -76,3 +76,13 @@ This method does not itself deduplicate broker fills or settle risk reservations
 - The generic broker-fact method is a persistence boundary, not a broker event consumer; no live webhook/polling consumer is wired yet.
 - Reservation settlement is not triggered by order status alone. It remains fill-backed.
 - CI success does not replace controlled Capital.com DEMO evidence.
+
+## Capital.com DEMO confirmation reconciliation
+
+`src/airbase/capital_demo_lifecycle.py` now connects the adapter's explicit confirmation read to the lifecycle-aware repository boundary. It checks the persisted Airbase order's account/environment scope before broker access and maps only:
+- explicit `OPEN + ACCEPTED` with a broker deal ID → `ACCEPTED`;
+- explicit broker rejection → `REJECTED_BROKER`.
+
+Pending/incomplete confirmation, missing deal identity and multiple affected deals remain unresolved. The service never synthesizes a fill or settles a reservation. Five unit tests cover accepted, rejected, missing identity, non-terminal, scope mismatch and multiple-deal handling (the suite contains five cases; some cases test more than one response).
+
+The actual broker session and minimum-size DEMO open/close acceptance is still pending operator-controlled execution using `documentation/operations/CAPITAL_DEMO_ACCEPTANCE_RUNBOOK.md`.
