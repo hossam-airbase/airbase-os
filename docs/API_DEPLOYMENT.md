@@ -1,4 +1,4 @@
-# Airbase API deployment — supervised Capital.com DEMO
+# Airbase Trader Pro API deployment — supervised Capital.com DEMO
 
 **Status:** deployable DEMO acceptance slice; not production-ready and not approved for LIVE execution.  
 **Runtime:** Python ASGI / Uvicorn, Firebase Admin, Capital.com DEMO REST.  
