@@ -1,6 +1,7 @@
 """PostgreSQL concurrency and crash-recovery acceptance for the OMS journal."""
 import os
 import unittest
+from unittest.mock import patch
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 from uuid import uuid4
@@ -102,6 +103,56 @@ class PostgreSQLOrderLifecycleTests(unittest.TestCase):
         self.assertEqual(head["aggregate_version"], 2)
         self.assertEqual(head["status"], "ACCEPTED")
         self.assertEqual(order["status"], "ACCEPTED")
+
+
+    def test_broker_ack_and_lifecycle_event_rollback_together(self):
+        from airbase import database
+        claimed = self.repository.claim_outbox(limit=1, lease_seconds=30)[0]
+        with patch.object(database, "_journal_order_transition",
+                          side_effect=RuntimeError("injected postgres journal failure")):
+            with self.assertRaisesRegex(RuntimeError, "injected postgres journal failure"):
+                self.repository.complete_outbox(
+                    claimed["event_id"], claimed["lock_token"],
+                    self.order["order_id"], "ACCEPTED", "pg-broker-deal",
+                )
+        self.assertEqual(self.repository.get_order(
+            self.order["order_id"])["status"], "SUBMISSION_PENDING")
+        self.assertEqual(len(self.repository.pending_outbox()), 1)
+        self.assertEqual(len(self.journal.events(self.order["order_id"])), 1)
+
+        self.assertTrue(self.repository.complete_outbox(
+            claimed["event_id"], claimed["lock_token"],
+            self.order["order_id"], "ACCEPTED", "pg-broker-deal",
+        ))
+        self.assertEqual(self.repository.get_order(
+            self.order["order_id"])["status"], "ACCEPTED")
+        self.assertEqual(self.repository.get_order(
+            self.order["order_id"])["broker_order_id"], "pg-broker-deal")
+        self.assertEqual([event["aggregate_version"] for event in
+                          self.journal.events(self.order["order_id"])], [1, 2])
+        self.assertEqual(self.repository.pending_outbox(), [])
+
+    def test_broker_fill_and_cancel_facts_update_postgres_projection(self):
+        self.repository.apply_broker_order_transition(
+            self.order["order_id"], "ACCEPTED", "BROKER_ORDER_ACCEPTED",
+            broker_order_id="pg-broker-deal",
+        )
+        self.repository.apply_broker_order_transition(
+            self.order["order_id"], "PARTIALLY_FILLED", "BROKER_PARTIAL_FILL",
+            payload={"fill_reference": "pg-fill-1", "filled_quantity": "0.04"},
+        )
+        self.repository.apply_broker_order_transition(
+            self.order["order_id"], "CANCEL_PENDING", "BROKER_CANCEL_REQUESTED",
+        )
+        self.repository.apply_broker_order_transition(
+            self.order["order_id"], "CANCELLED_PARTIAL", "BROKER_CANCELLED_PARTIAL",
+        )
+        events = self.journal.events(self.order["order_id"])
+        self.assertEqual([event["aggregate_version"] for event in events],
+                         [1, 2, 3, 4, 5])
+        self.assertEqual(events[-1]["to_status"], "CANCELLED_PARTIAL")
+        self.assertEqual(self.repository.get_order(
+            self.order["order_id"])["status"], "CANCELLED_PARTIAL")
 
 if __name__ == "__main__":
     unittest.main()
