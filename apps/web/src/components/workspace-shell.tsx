@@ -28,7 +28,12 @@ export function WorkspaceShell({ user, onSignOut }: { user: User; onSignOut: () 
     return () => { active = false; };
   }, [user]);
 
-  async function handleSignOut() {\n    try { await airbaseRequest(user, "/api/v1/broker/capital/DEMO/disconnect", { method: "POST" }); } catch { /* Server-side TTL remains the fallback if disconnect is unavailable. */ }\n    await onSignOut();\n  }\n\n  const backendLabel = backendIdentity === "verified" ? "API IDENTITY VERIFIED"
+  async function handleSignOut() {
+    try { await airbaseRequest(user, "/api/v1/broker/capital/DEMO/disconnect", { method: "POST" }); } catch { /* Server-side TTL remains the fallback if disconnect is unavailable. */ }
+    await onSignOut();
+  }
+
+  const backendLabel = backendIdentity === "verified" ? "API IDENTITY VERIFIED"
     : backendIdentity === "rejected" ? "API TOKEN REJECTED"
     : backendIdentity === "checking" ? "CHECKING API IDENTITY" : "API NOT CONNECTED";
 
