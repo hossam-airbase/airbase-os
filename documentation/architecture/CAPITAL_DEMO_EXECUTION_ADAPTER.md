@@ -12,7 +12,7 @@ The adapter is disabled by default (`enabled=False`) and enforces:
 - fixed official Capital.com DEMO host only;
 - explicit expected account ID and environment == `DEMO`;
 - broker session/account verification immediately before each mutation;
-- active account must match the expected account and be ENABLED;
+- active account must match the expected account, be ENABLED, and report `accountType=CFD`;
 - instrument epic must be present in an explicit instrument-rules allowlist;
 - requested size must satisfy configured min/max/step constraints and safe JSON numeric round-trip;
 - exactly one HTTP submission attempt; no retry loop;
