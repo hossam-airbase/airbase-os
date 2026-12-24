@@ -298,9 +298,9 @@ Timeout after transmission is not rejection. No retry is allowed until reconcili
 
 For a CFD, the preliminary risk-budget sizing equation is:
 
-[
-Q_{risk} = rac{E \cdot r}{|P_e-P_s|\cdot M}
-]
+```text
+Q_risk = (E * r) / (abs(P_entry - P_stop) * M)
+```
 
 where:
 - (E) = account equity in account currency;
