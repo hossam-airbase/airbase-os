@@ -322,9 +322,9 @@ Round quantity **down** to the broker size increment. If rounded quantity is bel
 
 Available risk capacity:
 
-[
-R_{available}=R_{limit}-R_{open}-R_{pending}-R_{reserved}
-]
+```text
+R_available = R_limit - R_open - R_pending - R_reserved
+```
 
 A proposed intent is accepted only if all applicable strategy, instrument, correlated-cluster, portfolio, account, margin and daily-loss constraints pass in one serialized transaction. Pending/unknown orders retain reservations. A reservation is not released because a client timed out or an API call returned an error.
 
@@ -336,15 +336,15 @@ Candidate actions: `HOLD`, `TIGHTEN_STOP`, `PARTIAL_CLOSE`, `FULL_EXIT`, `NO_NEW
 
 For a long position, a trailing candidate may be:
 
-[
-S_t = \max(S_{t-1}, H_{n,t}-k\cdot ATR_t)
-]
+```text
+Long:  S_t = max(S_(t-1), rolling_high_n - k * ATR_t)
+```
 
 For a short position:
 
-[
-S_t = \min(S_{t-1}, L_{n,t}+k\cdot ATR_t)
-]
+```text
+Short: S_t = min(S_(t-1), rolling_low_n + k * ATR_t)
+```
 
 where (H_{n,t})/(L_{n,t}) are rolling extrema and (k) is a versioned policy parameter. This is only a proposal: enforce tick/stop-distance rules and never widen approved risk. Confirm actual broker stop after amendment.
 
