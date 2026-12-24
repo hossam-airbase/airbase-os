@@ -11,10 +11,11 @@ The approved, versioned engineering package is maintained in:
 ## Current engineering baseline
 
 - [v2.0.0 Engineering Baseline Delta](v2.0.0/ENGINEERING-BASELINE-DELTA.md) — repository-aware architecture baseline, authority boundaries, initial ADR register, data/event contracts, Capital.com verification register, risk/ITME calculations, reference-engine analysis, traceability starter set and dependency-driven roadmap.
+- [Repository Implementation Status — 2026-12-24](REPOSITORY-IMPLEMENTATION-STATUS-2026-12-24.md) — exact main SHA, CI evidence, implementation inventory, PR status and current safety gates.
 
 The v1.0.0 package remains immutable and governing. The v2.0.0 document is an additive engineering baseline proposal; it does not silently amend or supersede approved v1.0.0 requirements. Changes to governing requirements must be versioned and reviewed.
 
-The latest repository implementation snapshot is maintained in [REPOSITORY-IMPLEMENTATION-STATUS.md](REPOSITORY-IMPLEMENTATION-STATUS.md). Refresh it from the exact GitHub head and current test/deployment evidence. Do not interpret any documentation merge as permission to enable LIVE trading.
+The implementation snapshot is time-bounded. Refresh it from the exact GitHub head and current test/deployment evidence. Do not interpret any documentation merge as permission to enable LIVE trading.
 
 ## Maintainer rules
 
